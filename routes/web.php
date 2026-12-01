@@ -3,6 +3,7 @@
 use App\Http\Controllers\ConsultationController;
 use App\Http\Controllers\DashboardDataController;
 use App\Http\Controllers\InternalAuthController;
+use App\Http\Controllers\JdihCatalogController;
 use App\Http\Controllers\ComplaintController;
 use App\Http\Controllers\PublicComplaintController;
 use App\Http\Middleware\DashboardAccess;
@@ -13,6 +14,11 @@ Route::get('/beranda', [ConsultationController::class, 'home'])->name('consultat
 Route::get('/api/beranda/cari', [ConsultationController::class, 'searchPortal'])->middleware('throttle:30,1')->name('consultation.search');
 Route::get('/api/beranda/lacak', [ConsultationController::class, 'trackTicketQuick'])->middleware('throttle:30,1')->name('consultation.track.quick');
 Route::get('/konsultasi', [ConsultationController::class, 'index'])->name('consultation.index');
+Route::get('/jdih', [JdihCatalogController::class, 'index'])->name('jdih.index');
+Route::get('/api/jdih', [JdihCatalogController::class, 'search'])->middleware('throttle:60,1')->name('jdih.search');
+Route::get('/jdih/{key}/baca', [JdihCatalogController::class, 'read'])->where('key', '[A-Za-z0-9_-]+')->name('jdih.read');
+Route::get('/jdih/{key}/unduh', [JdihCatalogController::class, 'download'])->where('key', '[A-Za-z0-9_-]+')->name('jdih.download');
+Route::get('/jdih/{key}', [JdihCatalogController::class, 'show'])->where('key', '[A-Za-z0-9_-]+')->name('jdih.show');
 Route::get('/api/konsultasi/riwayat', [ConsultationController::class, 'history'])->name('consultation.history');
 Route::post('/api/konsultasi/pesan', [ConsultationController::class, 'send'])->name('consultation.send');
 Route::post('/api/konsultasi/analisis', [ConsultationController::class, 'analyze'])->name('consultation.analyze');

@@ -37,7 +37,7 @@
                     <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('consultation.index') }}">Asisten Hukum Virtual</a>
                     <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('complaint.track') }}">Lacak Status Tiket</a>
                     <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('complaint.create') }}">Formulir Pengaduan</a>
-                    <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('consultation.reference', ['key' => 'JDIH-001']) }}">Basis Data Peraturan JDIH</a>
+                    <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('jdih.index') }}">Basis Data Peraturan JDIH</a>
                 </div>
             </div>
         </div>

@@ -4,7 +4,7 @@
     $navActiveClass = 'px-3 min-[1140px]:px-4 py-2 rounded-full transition-colors bg-[#005AB3] text-white text-xs font-bold shadow-[0_2px_8px_rgba(0,90,179,0.2)] whitespace-nowrap';
     $drawerInactiveClass = 'min-h-[44px] px-4 py-2.5 rounded-2xl text-[#171C21] hover:bg-[#EFF4FB] font-semibold text-xs min-[380px]:text-sm flex items-center gap-2.5 transition-colors';
     $drawerActiveClass = 'min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#005AB3] text-white font-bold text-xs min-[380px]:text-sm flex items-center gap-2.5 shadow-sm';
-    $jdihHref = $activeNav === 'asisten-hukum' ? '#jdih-reference-panel' : route('consultation.home').'#peraturan';
+    $jdihHref = route('jdih.index');
 @endphp
 
 <!-- FLOATING LIQUID GLASS HEADER -->
@@ -58,7 +58,8 @@
                 href="{{ route('complaint.track') }}"
             >Lacak Tiket</a>
             <a
-                class="{{ $navInactiveClass }}"
+                @if($activeNav === 'jdih') aria-current="page" @endif
+                class="{{ $activeNav === 'jdih' ? $navActiveClass : $navInactiveClass }}"
                 href="{{ $jdihHref }}"
             >Peraturan JDIH</a>
         </nav>
@@ -119,8 +120,8 @@
                 <span class="material-symbols-outlined text-[18px] {{ $activeNav === 'formulir-pengaduan' ? 'text-white' : 'text-[#0F766E]' }}" aria-hidden="true">campaign</span>
                 <span>Buat Pengaduan</span>
             </a>
-            <a data-beranda-drawer-link class="{{ $drawerInactiveClass }}" href="{{ $jdihHref }}">
-                <span class="material-symbols-outlined text-[18px] text-[#005AB3]" aria-hidden="true">menu_book</span>
+            <a data-beranda-drawer-link class="{{ $activeNav === 'jdih' ? $drawerActiveClass : $drawerInactiveClass }}" href="{{ $jdihHref }}">
+                <span class="material-symbols-outlined text-[18px] {{ $activeNav === 'jdih' ? 'text-white' : 'text-[#005AB3]' }}" aria-hidden="true">menu_book</span>
                 <span>Peraturan JDIH</span>
             </a>
             <a data-beranda-drawer-link class="{{ $drawerInactiveClass }}" href="{{ route('consultation.home') }}#pencarian-regulasi">

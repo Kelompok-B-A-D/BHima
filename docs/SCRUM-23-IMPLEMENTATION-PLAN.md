@@ -1,6 +1,6 @@
 # SCRUM-23 — Implementation Plan Katalog Produk Hukum JDIH
 
-Status: menunggu persetujuan  
+Status: implementasi teknis selesai; visual QA dan dependency 100 dokumen masih terbuka
 Disusun: 1 Desember 2026  
 Baseline analisis: `Radian_branch@74e5817`, dibandingkan dengan `origin/main@23d1d68`
 
@@ -8,7 +8,7 @@ Baseline analisis: `Radian_branch@74e5817`, dibandingkan dengan `origin/main@23d
 
 Menyediakan katalog publik JDIH yang memungkinkan pengguna menelusuri produk hukum, mencari berdasarkan kata kunci, memfilter kategori dan nomor peraturan, membuka detail/ringkasan, membaca PDF atau potongan terindeks, serta mengunduh PDF resmi yang tersedia. Implementasi harus memakai lifecycle dokumen existing, tidak membuat data hukum fiktif, dan tidak membuka file private yang belum layak terbit.
 
-Rencana ini belum memberi otorisasi implementasi. Coding dimulai hanya setelah pertanyaan keputusan pada review dijawab dan baseline Git diselaraskan.
+Implementasi diotorisasi pada 1 Desember 2026 untuk dikerjakan langsung di `Radian_branch`, tanpa merge `main`. Keputusan ini menggantikan gate sinkronisasi branch pada rencana awal; risiko divergensi branch tetap dicatat.
 
 ## 2. Prasyarat dan gate
 
@@ -451,26 +451,26 @@ Tidak direncanakan membuat migration, model Eloquent baru, seed data hukum baru,
 
 Checklist sementara berdasarkan brief pengguna; harus direkonsiliasi dengan Jira:
 
-- [ ] `/jdih` menampilkan daftar dari data aktual, tanpa kartu dokumen hardcoded.
-- [ ] Keyword search menemukan judul, nomor, ringkasan, dan isi terindeks yang relevan.
-- [ ] Filter kategori bekerja sendiri dan bersama filter lain.
-- [ ] Filter nomor peraturan bekerja sendiri dan bersama filter lain.
-- [ ] Filter tersimpan pada URL dan dapat di-reset.
-- [ ] Hasil dipaginasi stabil dan tidak menduplikasi dokumen.
-- [ ] Detail menampilkan judul, nomor, tahun, kategori, ringkasan, status, dan sumber resmi.
-- [ ] Peraturan diubah/dicabut diberi peringatan yang jelas.
-- [ ] PDF eligible dapat dibaca inline.
-- [ ] PDF eligible dapat diunduh dengan nama aman.
-- [ ] Draft/unindexed/non-JDIH/missing file tidak dapat diambil melalui endpoint publik.
-- [ ] Path private tidak pernah terekspos.
-- [ ] Loading state tampil saat request katalog berlangsung.
-- [ ] Empty state tampil untuk data kosong/no-result.
-- [ ] Error state tampil dengan retry dan tanpa detail teknis.
+- [x] `/jdih` menampilkan daftar dari data aktual, tanpa kartu dokumen hardcoded.
+- [x] Keyword search menemukan judul, nomor, ringkasan, dan isi terindeks yang relevan.
+- [x] Filter kategori bekerja sendiri dan bersama filter lain.
+- [x] Filter nomor peraturan bekerja sendiri dan bersama filter lain.
+- [x] Filter tersimpan pada URL dan dapat di-reset.
+- [x] Hasil dipaginasi stabil dan tidak menduplikasi dokumen.
+- [x] Detail menampilkan judul, nomor, tahun, kategori, ringkasan, status, dan sumber resmi.
+- [x] Peraturan diubah/dicabut diberi peringatan yang jelas.
+- [x] PDF eligible dapat dibaca inline.
+- [x] PDF eligible dapat diunduh dengan nama aman.
+- [x] Draft/unindexed/non-JDIH/missing file tidak dapat diambil melalui endpoint publik.
+- [x] Path private tidak pernah terekspos.
+- [x] Loading state tersedia saat request katalog berlangsung.
+- [x] Empty state tersedia untuk data kosong/no-result.
+- [x] Error state tersedia dengan retry dan tanpa detail teknis.
 - [ ] Layout berfungsi pada 390px, 768px, dan 1440px tanpa horizontal overflow.
-- [ ] Navigasi JDIH pada header/beranda menuju katalog.
-- [ ] Link sitasi `/rujukan/{key}` tetap berfungsi.
-- [ ] Tidak ada dependency atau migration baru tanpa persetujuan.
-- [ ] Tidak ada dokumen/data hukum fiktif ditambahkan.
+- [x] Navigasi JDIH pada header/beranda menuju katalog.
+- [x] Link sitasi `/rujukan/{key}` tetap berfungsi.
+- [x] Tidak ada dependency atau migration baru tanpa persetujuan.
+- [x] Tidak ada dokumen/data hukum fiktif ditambahkan.
 - [ ] Jumlah 100 hanya dicentang bila 100 paket provenance lengkap tersedia.
 
 ## 17. Verification plan
@@ -548,3 +548,20 @@ Target 100 dokumen hanya selesai bila, selain syarat teknis di atas:
 
 Jika dataset belum tersedia, implementasi teknis dapat berstatus selesai sementara UR-08 tetap **blocked by data dependency**; status issue tidak boleh dinyatakan Done tanpa keputusan product owner.
 
+## 19. Hasil implementasi dan verifikasi (1 Desember 2026)
+
+Implementasi menambahkan read model katalog, controller publik, lima route JDIH, Blade responsif, progressive enhancement JavaScript, integrasi detail lama, akses PDF private terkontrol, dan feature test. Tidak ada migration atau package baru.
+
+Verifikasi yang benar-benar dijalankan:
+
+- `php -l` untuk controller/service terkait: lulus;
+- `php artisan route:list --name=jdih`: lima route terdaftar;
+- `vendor/bin/pint --test` untuk file PHP baru dan test: lulus;
+- `npm run build`: lulus;
+- `php artisan test tests/Feature/JdihCatalogTest.php`: 5 test, 42 assertions, tanpa failure;
+- `php artisan test`: 43 test, 1.722 assertions, tanpa failure;
+- `git diff --check`: lulus.
+
+Seluruh test feature dilaporkan sebagai warning karena repository tidak memiliki `.env`; `APP_KEY` diberikan hanya lewat process environment. Ini adalah kondisi baseline, bukan failure test.
+
+Visual QA melalui browser lokal belum dapat diselesaikan karena browser access host pada lingkungan automation tidak tersedia. Karena itu checklist viewport 390/768/1440 tetap terbuka. UR-08 juga tetap blocked: repository hanya memiliki 25 dokumen JDIH terindeks, 39 metadata manifest, dan tidak memiliki korpus 100 PDF resmi yang telah direview.

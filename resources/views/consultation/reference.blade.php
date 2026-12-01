@@ -41,11 +41,11 @@
             </a>
             <div class="flex items-center gap-2 sm:gap-3 shrink-0">
                 <a
-                    href="{{ route('consultation.index') }}"
+                    href="{{ ($document['category'] ?? '') === 'JDIH' ? route('jdih.index') : route('consultation.index') }}"
                     class="flex items-center gap-1.5 bg-[#F59E0B] hover:bg-[#D97706] text-[#111827] font-bold text-xs sm:text-sm px-3 sm:px-4 py-2 rounded-lg shadow-sm transition-all"
                 >
                     <span class="material-symbols-outlined text-[17px] sm:text-[18px] text-[#111827]">arrow_back</span>
-                    <span class="hidden sm:inline">Kembali ke Ruang Konsultasi</span>
+                    <span class="hidden sm:inline">{{ ($document['category'] ?? '') === 'JDIH' ? 'Kembali ke Katalog JDIH' : 'Kembali ke Ruang Konsultasi' }}</span>
                     <span class="sm:hidden">Kembali</span>
                 </a>
             </div>
@@ -126,6 +126,24 @@
                 <div class="space-y-1.5 pt-1 sm:pt-2">
                     <h2 class="text-xs sm:text-sm font-bold text-[#0F766E] uppercase tracking-wider">Ringkasan Dokumen</h2>
                     <p class="text-xs sm:text-sm text-text-body leading-relaxed whitespace-pre-wrap">{{ $document['summary'] }}</p>
+                </div>
+            @endif
+
+            @if(($document['category'] ?? '') === 'JDIH')
+                <div class="flex flex-wrap gap-2 border-t border-[#CCECE6] pt-4">
+                    <a href="{{ route('jdih.index') }}" class="min-h-[44px] inline-flex items-center gap-1.5 rounded-full border border-[#0F766E] px-4 text-xs font-bold text-[#0F766E] hover:bg-[#E6F5F2]">
+                        <span class="material-symbols-outlined text-[17px]" aria-hidden="true">arrow_back</span> Katalog JDIH
+                    </a>
+                    @if(!empty($document['read_url']))
+                        <a href="{{ $document['read_url'] }}" target="_blank" rel="noopener" class="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#005AB3] px-4 text-xs font-bold text-white hover:bg-[#00468D]">
+                            <span class="material-symbols-outlined text-[17px]" aria-hidden="true">menu_book</span> Baca PDF
+                        </a>
+                        <a href="{{ $document['download_url'] }}" class="min-h-[44px] inline-flex items-center gap-1.5 rounded-full bg-[#0F766E] px-4 text-xs font-bold text-white hover:bg-[#115E59]">
+                            <span class="material-symbols-outlined text-[17px]" aria-hidden="true">download</span> Unduh PDF
+                        </a>
+                    @else
+                        <span class="min-h-[44px] inline-flex items-center rounded-full bg-[#F3F4F6] px-4 text-xs font-semibold text-[#4B5563]">PDF lokal belum tersedia</span>
+                    @endif
                 </div>
             @endif
         </section>

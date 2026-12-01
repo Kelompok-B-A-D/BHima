@@ -58,7 +58,7 @@
                     <a class="px-2.5 min-[1140px]:px-3.5 py-2 rounded-full text-xs font-semibold text-[#414754] hover:text-[#171C21] hover:bg-[#E4E9F0] transition-colors" href="#layanan">Layanan &amp; SOP</a>
                     <a class="px-2.5 min-[1140px]:px-3.5 py-2 rounded-full text-xs font-semibold text-[#414754] hover:text-[#171C21] hover:bg-[#E4E9F0] transition-colors" href="#pengumuman">Pengumuman</a>
                     <a class="px-2.5 min-[1140px]:px-3.5 py-2 rounded-full text-xs font-semibold text-[#414754] hover:text-[#171C21] hover:bg-[#E4E9F0] transition-colors" href="#anggaran">Anggaran</a>
-                    <a class="px-2.5 min-[1140px]:px-3.5 py-2 rounded-full text-xs font-semibold text-[#414754] hover:text-[#171C21] hover:bg-[#E4E9F0] transition-colors" href="#peraturan">Peraturan JDIH</a>
+                    <a class="px-2.5 min-[1140px]:px-3.5 py-2 rounded-full text-xs font-semibold text-[#414754] hover:text-[#171C21] hover:bg-[#E4E9F0] transition-colors" href="{{ route('jdih.index') }}">Peraturan JDIH</a>
                 </nav>
 
                 <div class="flex items-center gap-1.5 min-[641px]:gap-2.5 shrink-0">
@@ -112,7 +112,7 @@
                         <span class="material-symbols-outlined text-[18px] text-[#005AB3]" aria-hidden="true">account_balance_wallet</span>
                         <span>Transparansi Anggaran</span>
                     </a>
-                    <a data-beranda-drawer-link class="min-h-[44px] px-4 py-2.5 rounded-2xl text-[#171C21] hover:bg-[#EFF4FB] font-semibold text-xs min-[380px]:text-sm flex items-center gap-2.5" href="#peraturan">
+                    <a data-beranda-drawer-link class="min-h-[44px] px-4 py-2.5 rounded-2xl text-[#171C21] hover:bg-[#EFF4FB] font-semibold text-xs min-[380px]:text-sm flex items-center gap-2.5" href="{{ route('jdih.index') }}">
                         <span class="material-symbols-outlined text-[18px] text-[#005AB3]" aria-hidden="true">menu_book</span>
                         <span>Peraturan JDIH</span>
                     </a>
@@ -384,8 +384,7 @@
                             <h2 class="text-xl min-[380px]:text-2xl min-[641px]:text-[28px] text-[#171C21] font-bold mt-1">Pengumuman Resmi Terbaru (2026)</h2>
                         </div>
                         <a
-                            href="#pencarian-regulasi"
-                            data-show-all-docs="1"
+                            href="{{ route('jdih.index') }}"
                             class="min-h-[44px] inline-flex items-center gap-1.5 text-[#005AB3] hover:text-[#00468D] text-xs min-[641px]:text-sm font-bold transition-colors self-start min-[641px]:self-auto"
                         >
                             <span>Arsip Regulasi Selengkapnya</span>
@@ -679,7 +678,7 @@
                     <div class="space-y-3">
                         <h3 class="text-xs min-[641px]:text-sm text-[#171C21] font-bold block uppercase tracking-wider">Bantuan Terpadu</h3>
                         <div class="flex flex-col space-y-1 text-xs min-[641px]:text-sm font-medium">
-                            <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="#peraturan">Basis Data Peraturan</a>
+                            <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('jdih.index') }}">Basis Data Peraturan</a>
                             <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('consultation.index') }}">Konsultasi Asisten Hukum</a>
                             <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('complaint.track') }}">Pelacakan Status Berkas</a>
                             <a class="min-h-[44px] inline-flex items-center text-[#414754] hover:text-[#005AB3] transition-colors" href="{{ route('complaint.create') }}">Formulir Pengaduan Cepat</a>

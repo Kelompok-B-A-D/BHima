@@ -1,6 +1,6 @@
 # BHIMA — Asisten Hukum Virtual (RAG AI) & Portal Layanan Masyarakat
 
-Platform **BHIMA (Bantuan Hukum dan Informasi Masyarakat)** menyediakan antarmuka konsultasi hukum publik dan pencarian konteks hukum (*Retrieval-Augmented Generation* / RAG) yang mencocokkan kronologi permasalahan warga terhadap indeks **100 dokumen JDIH dan SOP Layanan**, serta dashboard internal untuk verifikator dan administrator.
+Platform **BHIMA (Bantuan Hukum dan Informasi Masyarakat)** menyediakan antarmuka konsultasi hukum publik, katalog produk hukum, dan pencarian konteks hukum (*Retrieval-Augmented Generation* / RAG), serta dashboard internal untuk verifikator dan administrator. Seeder repository saat ini memuat **25 dokumen JDIH dan 20 SOP Layanan**; target 100 dokumen memerlukan korpus resmi tambahan dan tidak dipenuhi dengan data fiktif.
 
 ## 1. Cara Setup Lokal
 
@@ -21,9 +21,9 @@ Untuk membangun aset antarmuka (Vite + Tailwind CSS 4):
 npm run build
 ```
 
-## 2. Cara Menjalankan Ingestion & Indeks 100 Dokumen (Idempotent)
+## 2. Cara Menjalankan Ingestion & Indeks Dokumen (Idempotent)
 
-Untuk memuat korpus 100 dokumen (80 peraturan JDIH + 20 SOP Layanan), mengekstrak teks, memecah per Pasal/Ayat (fallback per paragraf dengan *overlap*), serta membuat vektor *embedding* ke tabel `knowledge_chunks`:
+Untuk memuat korpus yang tersedia, mengekstrak teks, memecah per Pasal/Ayat (fallback per paragraf dengan *overlap*), serta membuat vektor *embedding* ke tabel `knowledge_chunks`:
 
 ```sh
 php artisan bhima:ingest-knowledge --seed
@@ -150,6 +150,8 @@ Berikut adalah 5 skenario uji utama (beserta skenario uji *guardrail*) yang dija
    php artisan serve
    ```
    - Ruang Konsultasi Warga & Analisis Pasal: `http://localhost:8000/` atau `http://localhost:8000/konsultasi`
+   - Katalog Produk Hukum JDIH: `http://localhost:8000/jdih`
+   - API Pencarian Katalog JDIH: `http://localhost:8000/api/jdih`
    - Formulir Eskalasi Pengaduan Masyarakat: `http://localhost:8000/pengaduan/buat`
    - Detail Sumber Rujukan: `http://localhost:8000/rujukan/JDIH-001`
    - Portal Petugas Internal: `http://localhost:8000/login`
