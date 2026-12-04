@@ -4,7 +4,7 @@
     $navActiveClass = 'min-h-[44px] px-3.5 min-[1140px]:px-4 py-2 rounded-full transition-colors bg-[#0066CC] text-white text-xs font-bold shadow-[0_4px_14px_rgba(0,102,204,0.24)] whitespace-nowrap inline-flex items-center';
     $drawerInactiveClass = 'min-h-[44px] px-4 py-2.5 rounded-full text-[#0B1020] hover:bg-white/75 font-semibold text-xs min-[380px]:text-sm flex items-center gap-2.5 transition-colors';
     $drawerActiveClass = 'min-h-[44px] px-4 py-2.5 rounded-full bg-[#0066CC] text-white font-bold text-xs min-[380px]:text-sm flex items-center gap-2.5 shadow-sm';
-    $jdihHref = $activeNav === 'asisten-hukum' ? '#jdih-reference-panel' : route('consultation.home').'#peraturan';
+    $jdihHref = route('jdih.index');
 @endphp
 
 <!-- Floating Clear Liquid Glass Navigation Bar (16px from top, pill shape, zero gradients) -->
@@ -35,7 +35,7 @@
             </a>
         </div>
 
-        <!-- Primary 4-Link Inline Navigation (Laptop/Desktop >= 1008px) -->
+        <!-- Primary Inline Navigation (Laptop/Desktop >= 1008px) -->
         <nav class="hidden min-[1008px]:flex items-center gap-2 bg-white/40 px-2 py-1 rounded-full border border-white/70 shrink-0" aria-label="Navigasi Utama Portal">
             <a
                 @if($activeNav === 'beranda') aria-current="page" @endif
@@ -57,6 +57,11 @@
                 class="{{ $activeNav === 'lacak-tiket' ? $navActiveClass : $navInactiveClass }}"
                 href="{{ route('complaint.track') }}"
             >Lacak Tiket</a>
+            <a
+                @if($activeNav === 'jdih') aria-current="page" @endif
+                class="{{ $activeNav === 'jdih' ? $navActiveClass : $navInactiveClass }}"
+                href="{{ $jdihHref }}"
+            >Peraturan JDIH</a>
         </nav>
 
         <div class="flex items-center gap-2 shrink-0">
@@ -115,8 +120,8 @@
                 <span class="material-symbols-outlined text-[18px] {{ $activeNav === 'formulir-pengaduan' ? 'text-white' : 'text-[#0F766E]' }}" aria-hidden="true">campaign</span>
                 <span>Buat Pengaduan</span>
             </a>
-            <a data-beranda-drawer-link class="{{ $drawerInactiveClass }}" href="{{ $jdihHref }}">
-                <span class="material-symbols-outlined text-[18px] text-[#0066CC]" aria-hidden="true">menu_book</span>
+            <a data-beranda-drawer-link class="{{ $activeNav === 'jdih' ? $drawerActiveClass : $drawerInactiveClass }}" href="{{ $jdihHref }}">
+                <span class="material-symbols-outlined text-[18px] {{ $activeNav === 'jdih' ? 'text-white' : 'text-[#0066CC]' }}" aria-hidden="true">menu_book</span>
                 <span>Peraturan JDIH</span>
             </a>
             <a data-beranda-drawer-link class="{{ $drawerInactiveClass }}" href="{{ route('consultation.home') }}#pencarian-regulasi">

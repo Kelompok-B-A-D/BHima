@@ -4,7 +4,7 @@
     "name": "confirm-dialog"
   },
   "resources/css/app.css": {
-    "file": "assets/app-CUqswBN3.css",
+    "file": "assets/app-Dxh10NSm.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -13,24 +13,9 @@
     ]
   },
   "resources/js/app.js": {
-    "file": "assets/app-bPQlUeyA.js",
+    "file": "assets/app-a2iVNlPs.js",
     "name": "app",
     "src": "resources/js/app.js",
-    "isEntry": true,
-    "imports": [
-      "_confirm-dialog-CNNV-ZxL.js"
-    ],
-    "css": [
-      "assets/app-BjtHYd1l.css"
-    ]
-  },
-  "resources/js/services.js": {
-    "file": "assets/services-IuCbsqlv.js",
-    "name": "services",
-    "src": "resources/js/services.js",
-    "isEntry": true,
-    "imports": [
-      "_confirm-dialog-CNNV-ZxL.js"
-    ]
+    "isEntry": true
   }
 }

@@ -29,11 +29,11 @@
             <div class="stitch-no-print flex flex-wrap items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5 flex-wrap text-xs font-semibold text-[#4A5366]">
                     <a
-                        href="{{ route('consultation.index') }}"
+                        href="{{ ($document['category'] ?? '') === 'JDIH' ? route('jdih.index') : route('consultation.index') }}"
                         class="btn-glass !min-h-[44px] px-4 text-xs inline-flex items-center gap-1.5"
                     >
                         <span class="material-symbols-outlined text-[18px] text-[#0066CC]" aria-hidden="true">arrow_back</span>
-                        <span>Kembali ke Ruang Konsultasi</span>
+                        <span>{{ ($document['category'] ?? '') === 'JDIH' ? 'Kembali ke Katalog JDIH' : 'Kembali ke Ruang Konsultasi' }}</span>
                     </a>
                     <span class="hidden min-[641px]:inline text-[#5A657A]">/</span>
                     <span class="hidden min-[641px]:inline text-[#0B1020] font-bold">Dokumen Rujukan {{ $document['key'] }}</span>
@@ -124,6 +124,24 @@
                     <div class="space-y-1.5 pt-1">
                         <h2 class="text-xs font-bold text-[#005EB8] uppercase tracking-wider">Ringkasan Dokumen</h2>
                         <p class="prose-measure text-sm min-[641px]:text-base text-[#333E52] leading-relaxed whitespace-pre-wrap">{{ $document['summary'] }}</p>
+                    </div>
+                @endif
+
+                @if(($document['category'] ?? '') === 'JDIH')
+                    <div class="stitch-no-print flex flex-wrap gap-2 border-t border-[#D7DEE9] pt-4">
+                        <a href="{{ route('jdih.index') }}" class="btn-glass !min-h-[44px] px-4 text-xs inline-flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-[17px] text-[#0066CC]" aria-hidden="true">arrow_back</span> Katalog JDIH
+                        </a>
+                        @if(!empty($document['read_url']))
+                            <a href="{{ $document['read_url'] }}" target="_blank" rel="noopener" class="btn-primary !min-h-[44px] px-4 text-xs inline-flex items-center gap-1.5">
+                                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">menu_book</span> Baca PDF
+                            </a>
+                            <a href="{{ $document['download_url'] }}" class="btn-secondary !min-h-[44px] px-4 text-xs inline-flex items-center gap-1.5">
+                                <span class="material-symbols-outlined text-[17px]" aria-hidden="true">download</span> Unduh PDF
+                            </a>
+                        @else
+                            <span class="min-h-[44px] inline-flex items-center rounded-full bg-[#EDF1F7] px-4 text-xs font-semibold text-[#4A5366]">PDF lokal belum tersedia</span>
+                        @endif
                     </div>
                 @endif
             </section>
