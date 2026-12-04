@@ -6,6 +6,7 @@ use App\Http\Controllers\DashboardDataController;
 use App\Http\Controllers\InternalAuthController;
 use App\Http\Controllers\JdihCatalogController;
 use App\Http\Controllers\PublicComplaintController;
+use App\Http\Controllers\ServiceContentController;
 use App\Http\Middleware\DashboardAccess;
 use Illuminate\Support\Facades\Route;
 
@@ -40,6 +41,19 @@ Route::post('/lacak/{tiket}/lengkapi', [ComplaintController::class, 'submitCompl
     ->where('tiket', 'BHM-[0-9]{4}-[A-Z0-9]{4,}')
     ->name('complaint.completeness');
 
+// Service catalog uses the existing contents collection.
+Route::get('/layanan', [ServiceContentController::class, 'index'])->name('services.index');
+Route::get('/layanan/{key}/dokumen', [ServiceContentController::class, 'download'])->name('services.download');
+Route::get('/layanan/{key}', [ServiceContentController::class, 'show'])->name('services.show');
+Route::middleware(DashboardAccess::class)->group(function () {
+    Route::get('/admin/konten', [ServiceContentController::class, 'manage'])->name('services.manage');
+    Route::get('/admin/konten/tambah', [ServiceContentController::class, 'create'])->name('services.create');
+    Route::post('/admin/konten', [ServiceContentController::class, 'store'])->name('services.store');
+    Route::get('/admin/konten/{key}/edit', [ServiceContentController::class, 'edit'])->name('services.edit');
+    Route::put('/admin/konten/{key}', [ServiceContentController::class, 'store'])->name('services.update');
+    Route::delete('/admin/konten/{key}', [ServiceContentController::class, 'destroy'])->name('services.destroy');
+});
+
 // Explicitly isolated demonstration. No operational records or authentication bypass.
 Route::get('/demo/{role}/{page?}', function (string $role, ?string $page = null) {
     abort_unless(app()->environment('local', 'testing'), 404);
@@ -60,6 +74,8 @@ Route::middleware(DashboardAccess::class)->group(function () {
     Route::post('/internal/data/{collection}', [DashboardDataController::class, 'save']);
     Route::delete('/internal/data/{collection}/{key}', [DashboardDataController::class, 'destroy']);
     Route::get('/internal/files/{key}', [DashboardDataController::class, 'download']);
+    Route::get('/internal/complaints/{key}/lampiran/{index}', [DashboardDataController::class, 'complaintAttachment'])->whereNumber('index');
+    Route::get('/internal/complaints/{key}/tindak-lanjut', [DashboardDataController::class, 'complaintFollowUp']);
     Route::post('/internal/documents/{key}/process', [DashboardDataController::class, 'processDocument']);
     Route::get('/{role}/{page?}', function (string $role, ?string $page = null) {
         abort_unless(in_array($page ?? 'dashboard', ['dashboard', 'pengaduan', 'konten', 'jdih', 'basis-ai', 'anggaran', 'analitik', 'pencarian', 'akun', 'peran', 'aktivitas', 'pengaturan'], true), 404);
