@@ -3,6 +3,7 @@ import { createDemoService, createApiService } from './service';
 import '../../css/budget-comparison.css';
 import { escape as e, currency, date, icons, badge, empty, stat, bars, budgetComparison, trend } from './ui';
 import { enhanceModalDialog, closeTopLayer } from '../components/confirm-dialog';
+import { bindResponsiveSidebar } from '../components/motion';
 
 const root = document.getElementById('dashboard');
 if (root) initialize();
@@ -31,9 +32,12 @@ async function initialize() {
  }
  async function commit(collection,record){await service.save(collection,record,role); data=service.read();render();toast(demo?'Perubahan demo disimpan pada sesi browser.':'Perubahan berhasil disimpan.');}
  async function load(){content.innerHTML='<div class="skeleton" role="status">Memuat data dashboard…</div>';try{service=demo?createDemoService():createApiService();if(!demo)await service.load();data=service.read();render();}catch(error){content.innerHTML=`<div class="notice error" role="alert"><h2>Data belum dapat dimuat</h2><p>${e(error.message)}</p><button data-retry>Coba lagi</button></div>`;content.querySelector('[data-retry]').onclick=load;}}
- root.querySelector('.mobile-toggle').onclick=()=>{const open=root.classList.toggle('nav-open');root.querySelector('.mobile-toggle').setAttribute('aria-expanded',String(open));};
- root.querySelector('.scrim').onclick=()=>{root.classList.remove('nav-open');root.querySelector('.mobile-toggle').setAttribute('aria-expanded','false');};
- root.addEventListener('keydown',event=>{if(event.key==='Escape')root.querySelector('.scrim').click();});
+ bindResponsiveSidebar({
+  rootEl: root,
+  sidebarEl: root.querySelector('.sidebar'),
+  toggleEl: root.querySelector('.mobile-toggle'),
+  scrimEl: root.querySelector('.scrim'),
+ });
  root.querySelectorAll('[data-quick-status]').forEach(button=>button.onclick=()=>{filters.status=button.dataset.quickStatus;currentPage=1;render();});
  function filteredComplaints(){return data.complaints.filter(r=>(admin||!demo||r.officer==='Petugas A')&&(!filters.search||[r.id,r.reporter,r.summary,r.category].some(v=>v?.toLowerCase().includes(filters.search.toLowerCase())))&&(!filters.status||r.status===filters.status)&&(!filters.category||r.category===filters.category)&&(!filters.from||r.date>=filters.from)&&(!filters.to||r.date<=filters.to));}
  const options=(values,selected)=>values.map(v=>`<option value="${e(v)}" ${v===selected?'selected':''}>${e(v)}</option>`).join('');

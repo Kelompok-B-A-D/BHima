@@ -14,7 +14,7 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     @endif
 </head>
-<body class="stitch-consultation-body has-mobile-tabbar min-h-screen overflow-x-hidden bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
+<body class="stitch-consultation-body has-mobile-tabbar min-h-screen overflow-x-clip bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
     <a
         href="#portal-main-content"
         class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-[#0066CC] focus:text-white focus:font-bold focus:shadow-lg"
@@ -24,7 +24,7 @@
 
     <div
         id="consultation-app"
-        class="w-full overflow-x-hidden"
+        class="w-full overflow-x-clip"
         data-session-id="{{ $sessionUuid }}"
         data-max-length="{{ $maxChronologyLength }}"
         data-docs-count="{{ $knowledgeStats['documents'] }}"
@@ -56,13 +56,13 @@
                         </div>
                     </div>
 
-                    <div class="stitch-no-print grid grid-cols-2 min-[641px]:flex items-center gap-2.5 w-full min-[1008px]:w-auto shrink-0">
+                    <div class="stitch-no-print grid grid-cols-1 min-[420px]:grid-cols-2 min-[641px]:flex items-center gap-2.5 w-full min-[1008px]:w-auto shrink-0">
                         <button
                             type="button"
                             id="reset-session-btn"
                             command="show-modal"
                             commandfor="confirm-reset-session-dialog"
-                            class="btn-glass !min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-[641px]:text-sm"
+                            class="btn-glass !min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-[641px]:text-sm whitespace-nowrap"
                         >
                             <span class="material-symbols-outlined text-[18px] text-[#0066CC]" aria-hidden="true">restart_alt</span>
                             <span>Topik Baru</span>
@@ -70,7 +70,7 @@
                         <button
                             type="button"
                             onclick="window.print()"
-                            class="btn-glass !min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-[641px]:text-sm"
+                            class="btn-glass !min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-[641px]:text-sm whitespace-nowrap"
                         >
                             <span class="material-symbols-outlined text-[18px] text-[#333E52]" aria-hidden="true">print</span>
                             <span>Cetak Riwayat</span>
@@ -110,7 +110,7 @@
                         <!-- Scrollable Conversation Thread (Flat Crisp Surface, Zero Gradient) -->
                         <div
                             id="chat-messages"
-                            class="p-4 min-[641px]:p-6 space-y-5 min-[641px]:space-y-6 overflow-y-auto max-h-[60vh] min-[641px]:max-h-[640px] min-[1008px]:max-h-[680px] bg-[#F8FAFD]"
+                            class="p-4 min-[641px]:p-6 space-y-5 min-[641px]:space-y-6 overflow-y-auto max-h-[60dvh] min-[641px]:max-h-[640px] min-[1008px]:max-h-[680px] bg-[#F8FAFD]"
                             role="log"
                             aria-live="polite"
                             aria-label="Daftar pesan percakapan"
@@ -118,7 +118,7 @@
                             <!-- Timeline Divider -->
                             <div class="flex items-center justify-center gap-3 my-1 welcome-bubble">
                                 <div class="h-px bg-[#DCE4F0] flex-1"></div>
-                                <span class="px-3.5 py-1 bg-white border border-[#DCE4F0] rounded-full text-xs font-semibold text-[#4A5366] text-center">
+                                <span class="px-3.5 py-1 bg-white border border-[#DCE4F0] rounded-[16px] min-[481px]:rounded-full text-xs font-semibold text-[#4A5366] text-center">
                                     Sesi Konsultasi Aktif · Bahasa Indonesia Awam
                                 </span>
                                 <div class="h-px bg-[#DCE4F0] flex-1"></div>
@@ -187,11 +187,12 @@
                         <!-- CLEAR LIQUID GLASS INPUT DOCK (Control Layer, Zero Gradient) -->
                         <div class="stitch-no-print liquid-glass !border-x-0 !border-b-0 !shadow-none p-4 min-[641px]:p-5 space-y-3">
                             <!-- Suggested Quick Topics Pills -->
-                            <div id="quick-scenarios" class="flex items-center gap-2 overflow-x-auto pb-1.5 text-nowrap -mx-1 px-1">
-                                <span class="text-xs font-bold text-[#4A5366] uppercase tracking-wider shrink-0 flex items-center gap-1">
+                            <div class="space-y-2 min-[641px]:space-y-0 min-[641px]:flex min-[641px]:items-center min-[641px]:gap-2">
+                                <span class="text-xs font-bold text-[#4A5366] uppercase tracking-wider shrink-0 flex items-center gap-1 px-0.5">
                                     <span class="material-symbols-outlined text-[15px] text-[#0066CC]" aria-hidden="true">bolt</span>
                                     <span>Topik Cepat:</span>
                                 </span>
+                                <div id="quick-scenarios" class="flex items-center gap-2 overflow-x-auto pb-1.5 text-nowrap flex-1 min-w-0">
                                 <button
                                     type="button"
                                     data-scenario="Tetangga menggeser patok batas tanah pekarangan keluarga kami secara sepihak sejauh satu meter padahal kami memegang sertifikat hak milik (SHM) yang sah. Bagaimana prosedur mediasi sengketa batas tanah ini?"
@@ -232,6 +233,7 @@
                                     <span class="material-symbols-outlined text-[15px] text-[#0F766E]" aria-hidden="true">add_road</span>
                                     <span>Jalan rusak &amp; drainase banjir</span>
                                 </button>
+                                </div>
                             </div>
 
                             <!-- Input Bar -->
