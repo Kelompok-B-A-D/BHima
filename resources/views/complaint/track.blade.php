@@ -447,24 +447,42 @@
                         </div>
 
                         <!-- Bottom Service Evaluation Banner -->
-                        <div class="surface-card p-6 min-[641px]:p-7 flex flex-col min-[641px]:flex-row min-[641px]:items-center justify-between gap-4">
-                            <div class="space-y-1.5 max-w-2xl">
-                                <div class="flex items-center gap-2 text-[#0B1020]">
-                                    <span class="material-symbols-outlined text-[22px] text-[#0066CC]" aria-hidden="true">rate_review</span>
-                                    <h2 class="text-base min-[641px]:text-lg font-bold">Evaluasi Kepuasan Pelayanan Publik</h2>
-                                </div>
-                                <p class="text-xs min-[641px]:text-sm text-[#4A5366] leading-relaxed">
-                                    @if ($current === 'Selesai')
-                                        Laporan telah selesai ditangani. Formulir evaluasi kepuasan akan tersedia di sini.
-                                    @else
-                                        <strong class="text-[#0B1020]">Evaluasi kepuasan</strong> dapat diisi setelah status penanganan laporan dinyatakan <strong class="text-[#0B1020]">Selesai</strong>.
-                                    @endif
-                                </p>
+                        @if (session('eval_message'))
+                            <div class="rounded-xl p-space-md {{ session('eval_ok') ? 'bg-secondary-container text-on-secondary-container' : 'bg-error-container text-on-error-container' }}">
+                                {{ session('eval_message') }}
                             </div>
-                            <span class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full {{ $current === 'Selesai' ? 'bg-[#DCFCE7] text-[#166534]' : 'bg-[#F4F7FC] text-[#4A5366] border border-[#DCE4F0]' }} text-xs font-bold shrink-0 self-start min-[641px]:self-center">
-                                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">{{ $current === 'Selesai' ? 'check_circle' : 'lock' }}</span>
-                                <span>{{ $current === 'Selesai' ? 'Penanganan Selesai' : 'Terbuka Setelah Selesai' }}</span>
-                            </span>
+                        @endif
+
+                        <div class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm">
+                            <h2 class="font-title-md text-title-md font-bold mb-space-sm">Evaluasi kepuasan</h2>
+
+                            @if (! empty($result['evaluation']))
+                                <p class="text-on-surface-variant">Terima kasih. Penilaian Anda: <strong>{{ $result['evaluation']['rating'] }} dari 5</strong>.</p>
+                                @if (! empty($result['evaluation']['comment']))
+                                    <p class="mt-space-xs italic">“{{ $result['evaluation']['comment'] }}”</p>
+                                @endif
+                            @elseif ($result['status'] === 'Selesai')
+                                <form method="POST" action="{{ route('complaint.evaluate') }}" class="space-y-space-md">
+                                    @csrf
+                                    <input type="hidden" name="tiket" value="{{ $result['ticket'] }}">
+                                    <fieldset>
+                                        <legend class="mb-space-xs">Seberapa puas Anda dengan penanganan laporan ini?</legend>
+                                        <div class="flex flex-wrap gap-space-md">
+                                            @foreach ([1, 2, 3, 4, 5] as $n)
+                                                <label class="flex items-center gap-1 cursor-pointer">
+                                                    <input type="radio" name="rating" value="{{ $n }}" required> {{ $n }} ★
+                                                </label>
+                                            @endforeach
+                                        </div>
+                                    </fieldset>
+                                    <label class="block">Masukan (opsional)
+                                        <textarea name="masukan" rows="3" maxlength="1000" class="w-full mt-1 p-space-md rounded-lg bg-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary"></textarea>
+                                    </label>
+                                    <button type="submit" class="h-11 px-space-lg rounded-lg bg-primary hover:bg-primary-container text-on-primary font-bold">Kirim Evaluasi</button>
+                                </form>
+                            @else
+                                <p class="text-on-surface-variant">Evaluasi dapat diisi setelah laporan selesai.</p>
+                            @endif
                         </div>
                     @else
                         <!-- Ticket Not Found State -->
