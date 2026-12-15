@@ -448,42 +448,85 @@
 
                         <!-- Bottom Service Evaluation Banner -->
                         @if (session('eval_message'))
-                            <div class="rounded-xl p-space-md {{ session('eval_ok') ? 'bg-secondary-container text-on-secondary-container' : 'bg-error-container text-on-error-container' }}">
+                            <div role="status" class="rounded-2xl border px-5 py-4 text-sm font-medium {{ session('eval_ok') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800' }}">
                                 {{ session('eval_message') }}
                             </div>
                         @endif
 
-                        <div class="bg-surface-container-lowest rounded-xl p-space-lg shadow-sm">
-                            <h2 class="font-title-md text-title-md font-bold mb-space-sm">Evaluasi kepuasan</h2>
+                        <section class="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8" aria-labelledby="eval-title">
+                            <style>
+                                .star-rating { position: relative; display: flex; flex-direction: row-reverse; justify-content: flex-end; gap: .25rem; }
+                                .star-rating input { position: absolute; opacity: 0; pointer-events: none; }
+                                .star-rating label { font-size: 2.25rem; line-height: 1; color: #cbd5e1; cursor: pointer; transition: color .15s; }
+                                .star-rating input:checked ~ label,
+                                .star-rating label:hover,
+                                .star-rating label:hover ~ label { color: #f59e0b; }
+                                .star-rating input:focus-visible + label { outline: 2px solid #2563eb; border-radius: .25rem; }
+                            </style>
+
+                            <div class="mb-5">
+                                <p class="text-xs font-bold uppercase tracking-widest text-slate-500">Umpan balik</p>
+                                <h2 id="eval-title" class="mt-1 text-2xl font-bold text-slate-900">Evaluasi kepuasan</h2>
+                            </div>
 
                             @if (! empty($result['evaluation']))
-                                <p class="text-on-surface-variant">Terima kasih. Penilaian Anda: <strong>{{ $result['evaluation']['rating'] }} dari 5</strong>.</p>
+                                @php
+                                    $rating = (int) $result['evaluation']['rating'];
+                                @endphp
+                                <div class="flex items-center gap-3">
+                                    <span class="text-3xl leading-none text-amber-500" aria-hidden="true">{{ str_repeat('★', $rating) }}<span class="text-slate-300">{{ str_repeat('★', 5 - $rating) }}</span></span>
+                                    <span class="text-slate-700">Penilaian Anda: <strong>{{ $rating }} dari 5</strong></span>
+                                </div>
                                 @if (! empty($result['evaluation']['comment']))
-                                    <p class="mt-space-xs italic">“{{ $result['evaluation']['comment'] }}”</p>
+                                    <blockquote class="mt-4 rounded-2xl bg-slate-50 p-4 italic text-slate-700">“{{ $result['evaluation']['comment'] }}”</blockquote>
                                 @endif
+                                <p class="mt-4 text-sm text-slate-500">Terima kasih atas masukan Anda. Penilaian hanya dapat dikirim satu kali per tiket.</p>
+
                             @elseif ($result['status'] === 'Selesai')
-                                <form method="POST" action="{{ route('complaint.evaluate') }}" class="space-y-space-md">
+                                <form method="POST" action="{{ route('complaint.evaluate') }}" class="space-y-5">
                                     @csrf
                                     <input type="hidden" name="tiket" value="{{ $result['ticket'] }}">
+
                                     <fieldset>
-                                        <legend class="mb-space-xs">Seberapa puas Anda dengan penanganan laporan ini?</legend>
-                                        <div class="flex flex-wrap gap-space-md">
-                                            @foreach ([1, 2, 3, 4, 5] as $n)
-                                                <label class="flex items-center gap-1 cursor-pointer">
-                                                    <input type="radio" name="rating" value="{{ $n }}" required> {{ $n }} ★
-                                                </label>
+                                        <legend class="mb-2 text-sm font-semibold text-slate-700">Seberapa puas Anda dengan penanganan laporan ini?</legend>
+                                        <div class="star-rating" role="radiogroup">
+                                            @foreach ([5, 4, 3, 2, 1] as $n)
+                                                <input type="radio" id="rating-{{ $n }}" name="rating" value="{{ $n }}" required>
+                                                <label for="rating-{{ $n }}" title="{{ $n }} dari 5">★<span class="sr-only">{{ $n }} dari 5</span></label>
                                             @endforeach
                                         </div>
+                                        <p class="mt-1 text-xs text-slate-500">1 = kurang puas, 5 = sangat puas</p>
                                     </fieldset>
-                                    <label class="block">Masukan (opsional)
-                                        <textarea name="masukan" rows="3" maxlength="1000" class="w-full mt-1 p-space-md rounded-lg bg-surface shadow-sm focus:outline-none focus:ring-2 focus:ring-primary"></textarea>
-                                    </label>
-                                    <button type="submit" class="h-11 px-space-lg rounded-lg bg-primary hover:bg-primary-container text-on-primary font-bold">Kirim Evaluasi</button>
+
+                                    <div>
+                                        <label for="masukan" class="mb-2 block text-sm font-semibold text-slate-700">Masukan <span class="font-normal text-slate-500">(opsional)</span></label>
+                                        <textarea id="masukan" name="masukan" rows="4" maxlength="1000"
+                                            class="w-full rounded-2xl border border-slate-300 bg-white p-4 text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                                            placeholder="Ceritakan pengalaman Anda atau saran perbaikan layanan...">{{ old('masukan') }}</textarea>
+                                        <p class="mt-1 text-right text-xs text-slate-400"><span id="evalCount">0</span> / 1000</p>
+                                    </div>
+
+                                    <button type="submit" class="inline-flex items-center rounded-full bg-blue-600 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-300">
+                                        Kirim Evaluasi
+                                    </button>
                                 </form>
+                                <script>
+                                    (function () {
+                                        const box = document.getElementById('masukan');
+                                        const out = document.getElementById('evalCount');
+                                        if (box && out) {
+                                            const sync = () => { out.textContent = box.value.length; };
+                                            box.addEventListener('input', sync);
+                                            sync();
+                                        }
+                                    })();
+                                </script>
+
                             @else
-                                <p class="text-on-surface-variant">Evaluasi dapat diisi setelah laporan selesai.</p>
+                                <div class="text-3xl leading-none text-slate-300" aria-hidden="true">★★★★★</div>
+                                <p class="mt-2 text-slate-600">Evaluasi dapat diisi setelah laporan selesai ditangani. Kembali ke halaman ini saat status tiket sudah <strong>Selesai</strong>.</p>
                             @endif
-                        </div>
+                        </section>
                     @else
                         <!-- Ticket Not Found State -->
                         <div class="rounded-[28px] bg-[#FEF3C7] border border-[#F5D07A] p-6 min-[641px]:p-8 space-y-4">
