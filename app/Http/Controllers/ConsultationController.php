@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Analysis\DeepSeekProvider;
-use App\Services\ComplaintService;
+use App\Services\ComplaintTrackingService;
 use App\Services\JdihCatalogService;
 use App\Services\LegalAnalysisService;
 use App\Services\LegalAssistantService;
@@ -24,7 +24,7 @@ class ConsultationController extends Controller
         private readonly LegalAssistantService $assistantService,
         private readonly LegalIngestionService $ingestionService,
         private readonly LegalAnalysisService $analysisService,
-        private readonly LegalRetrievalService $retrievalService
+        private readonly LegalRetrievalService $retrievalService,
     ) {}
 
     /**
@@ -126,7 +126,7 @@ class ConsultationController extends Controller
     /**
      * Pelacakan status tiket cepat tanpa login dari kartu Lacak Tiket di Beranda.
      */
-    public function trackTicketQuick(Request $request, ComplaintService $complaintService): JsonResponse
+    public function trackTicketQuick(Request $request, ComplaintTrackingService $complaintTracking): JsonResponse
     {
         $ticket = strtoupper(trim((string) $request->query('tiket', '')));
 
@@ -138,7 +138,7 @@ class ConsultationController extends Controller
         }
 
         try {
-            $result = $complaintService->trackByTicket($ticket);
+            $result = $complaintTracking->trackByTicket($ticket);
             if (! $result) {
                 return response()->json([
                     'found' => false,
