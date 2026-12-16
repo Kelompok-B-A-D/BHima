@@ -6,6 +6,8 @@ use App\Services\ComplaintService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use App\Services\ComplaintEvaluationService;
+use App\Services\ComplaintTrackingService;
 
 class ComplaintController extends Controller
 {
@@ -22,7 +24,12 @@ class ComplaintController extends Controller
         'Maladministrasi Lainnya',
     ];
 
-    public function __construct(private readonly ComplaintService $complaints) {}
+    public function __construct(
+        private readonly ComplaintService $complaints,
+        private readonly ComplaintTrackingService $tracking,
+        private readonly ComplaintEvaluationService $evaluation,
+    ) {
+    }
 
     public function create(Request $request)
     {
@@ -93,7 +100,7 @@ class ComplaintController extends Controller
             return view('complaint.track', [
                 'autoSearched' => true,
                 'autoTicket' => $ticketParam,
-                'autoResult' => $this->complaints->trackByTicket($ticketParam),
+                'autoResult' => $this->tracking->trackByTicket($ticketParam),
             ]);
         }
 
@@ -125,7 +132,7 @@ class ComplaintController extends Controller
             'rating.between' => 'Penilaian harus antara 1 sampai 5.',
         ]);
 
-        $outcome = $this->complaints->evaluate($data['tiket'], (int) $data['rating'], $data['masukan'] ?? null);
+        $outcome = $this->evaluation->evaluate($data['tiket'], (int) $data['rating'], $data['masukan'] ?? null);
 
         $message = match ($outcome) {
             'ok' => 'Terima kasih, penilaian Anda sudah tersimpan.',
