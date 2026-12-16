@@ -9,25 +9,25 @@
 
 <!-- Floating Clear Liquid Glass Navigation Bar (16px from top, pill shape, zero gradients) -->
 <header class="bhima-header-root stitch-no-print fixed top-3 min-[641px]:top-4 left-0 right-0 z-50 flex flex-col items-center px-3 min-[481px]:px-4 min-[641px]:px-6 pointer-events-none">
-    <div class="bhima-header-pill liquid-glass h-16 w-full max-w-[1200px] pointer-events-auto rounded-full px-2.5 min-[380px]:px-3.5 min-[641px]:px-5 min-[1008px]:px-6 flex items-center justify-between gap-2 min-[1008px]:gap-3">
-        <div class="flex items-center gap-2 min-[641px]:gap-3 min-w-0">
+    <div class="bhima-header-pill liquid-glass liquid-glass--chrome h-16 w-full max-w-[1200px] pointer-events-auto rounded-full px-2 min-[380px]:px-3.5 min-[641px]:px-5 min-[1008px]:px-6 flex items-center justify-between gap-1.5 min-[380px]:gap-2 min-[1008px]:gap-3">
+        <div class="flex items-center gap-1.5 min-[380px]:gap-2 min-[641px]:gap-3 min-w-0">
             <button
                 type="button"
                 id="beranda-mobile-menu-btn"
                 aria-label="Buka Menu Navigasi"
                 aria-expanded="false"
                 aria-controls="beranda-mobile-drawer"
-                class="min-[1008px]:hidden press-scale min-w-[44px] min-h-[44px] px-2.5 min-[420px]:px-3.5 rounded-full bg-white/80 hover:bg-white border border-[#75849B] flex items-center justify-center gap-1.5 text-[#0B1020] text-xs font-bold transition-colors shrink-0"
+                class="min-[1008px]:hidden press-scale min-w-[44px] min-h-[44px] px-2.5 min-[420px]:px-3.5 rounded-full bg-white/85 hover:bg-white border border-[#75849B] flex items-center justify-center gap-1.5 text-[#0B1020] text-xs font-bold transition-colors shrink-0"
             >
                 <span class="material-symbols-outlined text-[20px] text-[#0066CC]" id="beranda-mobile-menu-icon" aria-hidden="true">menu</span>
                 <span class="hidden min-[420px]:inline">Menu</span>
             </button>
 
-            <a class="min-h-[44px] flex items-center gap-2.5 shrink-0 group no-underline min-w-0" href="{{ route('consultation.home') }}">
+            <a class="min-h-[44px] flex items-center gap-2 min-[380px]:gap-2.5 shrink-0 group no-underline min-w-0" href="{{ route('consultation.home') }}">
                 <div class="w-9 h-9 min-[380px]:w-10 min-[380px]:h-10 rounded-full bg-[#0066CC] flex items-center justify-center text-white shadow-[0_4px_12px_rgba(0,102,204,0.24)] shrink-0">
                     <span class="material-symbols-outlined text-[18px] min-[380px]:text-[20px]" aria-hidden="true">balance</span>
                 </div>
-                <div class="hidden min-[350px]:flex flex-col text-left min-w-0">
+                <div class="flex flex-col text-left min-w-0">
                     <span class="text-sm min-[481px]:text-base min-[641px]:text-lg tracking-tight leading-none text-[#0B1020] font-extrabold truncate">BHIMA</span>
                     <span class="hidden min-[740px]:block min-[1008px]:hidden min-[1220px]:block text-xs text-[#4A5366] font-semibold tracking-tight truncate mt-0.5">Bantuan Hukum &amp; Informasi</span>
                     <span class="hidden min-[641px]:block min-[740px]:hidden min-[1008px]:block min-[1220px]:hidden text-xs text-[#4A5366] font-semibold tracking-tight truncate mt-0.5">Portal Hukum Publik</span>
@@ -64,12 +64,12 @@
             >Peraturan JDIH</a>
         </nav>
 
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 min-[380px]:gap-2 shrink-0">
             <a
                 href="{{ route('consultation.home') }}#pencarian-regulasi"
                 aria-label="Cari Layanan atau Regulasi JDIH"
                 title="Cari Layanan atau Regulasi"
-                class="hidden min-[481px]:flex press-scale w-11 h-11 rounded-full bg-white/80 hover:bg-white items-center justify-center text-[#0B1020] border border-[#75849B] transition-colors"
+                class="hidden min-[481px]:flex press-scale w-11 h-11 rounded-full bg-white/85 hover:bg-white items-center justify-center text-[#0B1020] border border-[#75849B] transition-colors"
             >
                 <span class="material-symbols-outlined text-[20px]" aria-hidden="true">search</span>
             </a>
@@ -77,14 +77,14 @@
                 href="{{ route('login') }}"
                 aria-label="Masuk Portal Petugas BHIMA"
                 title="Portal Petugas BHIMA"
-                class="press-scale w-11 h-11 rounded-full bg-white/80 hover:bg-white flex items-center justify-center text-[#0B1020] border border-[#75849B] transition-colors"
+                class="press-scale w-11 h-11 rounded-full bg-white/85 hover:bg-white flex items-center justify-center text-[#0B1020] border border-[#75849B] transition-colors"
             >
                 <span class="material-symbols-outlined text-[19px]" aria-hidden="true">person</span>
             </a>
             <a
                 href="{{ route('complaint.create') }}"
                 @if($activeNav === 'formulir-pengaduan') aria-current="page" @endif
-                class="btn-primary !min-h-[44px] px-3.5 min-[380px]:px-4 min-[641px]:px-5 text-xs min-[641px]:text-sm inline-flex items-center justify-center gap-1.5 {{ $activeNav === 'formulir-pengaduan' ? 'ring-2 ring-[#F2D8B3] ring-offset-2' : '' }}"
+                class="btn-primary !min-h-[44px] px-3 min-[380px]:px-4 min-[641px]:px-5 text-xs min-[641px]:text-sm inline-flex items-center justify-center gap-1.5 {{ $activeNav === 'formulir-pengaduan' ? 'ring-2 ring-[#F2D8B3] ring-offset-2' : '' }}"
             >
                 <span class="material-symbols-outlined text-[18px]" aria-hidden="true">campaign</span>
                 <span>Lapor</span>

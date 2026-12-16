@@ -111,6 +111,42 @@ function initHeaderScrollFallback() {
     syncHeader();
 }
 
+export function bindResponsiveSidebar({ rootEl, sidebarEl, toggleEl, scrimEl }) {
+    if (!rootEl || !sidebarEl || !toggleEl) return;
+
+    const mobileMq = window.matchMedia?.('(max-width: 900px)');
+
+    function syncInert() {
+        const isMobile = mobileMq ? mobileMq.matches : window.innerWidth <= 900;
+        sidebarEl.inert = isMobile && !rootEl.classList.contains('nav-open');
+    }
+
+    function setOpen(open) {
+        rootEl.classList.toggle('nav-open', open);
+        toggleEl.setAttribute('aria-expanded', String(open));
+        syncInert();
+    }
+
+    syncInert();
+
+    mobileMq?.addEventListener('change', () => {
+        if (!mobileMq.matches && rootEl.classList.contains('nav-open')) {
+            setOpen(false);
+        } else {
+            syncInert();
+        }
+    });
+
+    toggleEl.addEventListener('click', () => setOpen(!rootEl.classList.contains('nav-open')));
+    scrimEl?.addEventListener('click', () => setOpen(false));
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && rootEl.classList.contains('nav-open')) {
+            setOpen(false);
+            toggleEl.focus();
+        }
+    });
+}
+
 export function initBhimaMotion() {
     initScrollRevealFallback();
     initHeaderScrollFallback();

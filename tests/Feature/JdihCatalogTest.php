@@ -111,6 +111,29 @@ class JdihCatalogTest extends TestCase
         $this->get(route('jdih.show', ['key' => '../.env']))->assertNotFound();
     }
 
+    public function test_catalog_uses_indexed_chunks_when_dashboard_record_is_missing(): void
+    {
+        $this->createDocument('JDIH-901', 'UU No. 14 Tahun 2008', 'Keterbukaan Informasi', 'Isi chunk pertama.');
+
+        $secondChunk = (array) DB::table('knowledge_chunks')->where('document_key', 'JDIH-901')->first();
+        unset($secondChunk['id']);
+        $secondChunk['chunk_index'] = 1;
+        $secondChunk['chunk_hash'] = hash('sha256', 'JDIH-901-second');
+        $secondChunk['content'] = 'Frasa unik pada chunk kedua.';
+        DB::table('knowledge_chunks')->insert($secondChunk);
+        DB::table('dashboard_records')->where('record_key', 'JDIH-901')->delete();
+
+        $this->getJson(route('jdih.search', ['q' => 'frasa unik pada chunk kedua']))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.key', 'JDIH-901')
+            ->assertJsonPath('data.0.title', 'Peraturan tentang Keterbukaan Informasi')
+            ->assertJsonPath('data.0.number', 'UU No. 14 Tahun 2008')
+            ->assertJsonPath('data.0.summary', 'Isi chunk pertama.')
+            ->assertJsonPath('data.0.chunk_count', 2)
+            ->assertJsonMissingPath('data.0.searchable_content');
+    }
+
     private function createDocument(string $key, string $number, string $topic, string $content, bool $withPdf = false): void
     {
         $path = $withPdf ? 'jdih/'.$key.'.pdf' : null;

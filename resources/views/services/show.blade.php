@@ -78,11 +78,11 @@
         <h2 class="type-h3 text-[#0B1020]">Dokumen panduan</h2>
         @if ($hasPdf)
             <a
-                class="btn-primary px-6 text-sm inline-flex items-center justify-center gap-2"
+                class="btn-primary w-full min-[641px]:w-auto px-6 py-3 rounded-[20px] min-[641px]:rounded-full text-sm text-center inline-flex items-center justify-center gap-2"
                 href="{{ route('services.download', $record->record_key) }}"
             >
                 <span class="material-symbols-outlined text-[20px]" aria-hidden="true">download</span>
-                <span>Unduh PDF · {{ $data['title'] }}</span>
+                <span class="break-words">Unduh PDF · {{ $data['title'] }}</span>
             </a>
         @else
             <p class="text-sm text-[#4A5366]">Dokumen belum tersedia.</p>

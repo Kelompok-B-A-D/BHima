@@ -1,10 +1,10 @@
 {
-  "_confirm-dialog-CNNV-ZxL.js": {
-    "file": "assets/confirm-dialog-CNNV-ZxL.js",
-    "name": "confirm-dialog"
+  "_motion-BewGLnX9.js": {
+    "file": "assets/motion-BewGLnX9.js",
+    "name": "motion"
   },
   "resources/css/app.css": {
-    "file": "assets/app-Dxh10NSm.css",
+    "file": "assets/app-CKOMFH6b.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -13,9 +13,24 @@
     ]
   },
   "resources/js/app.js": {
-    "file": "assets/app-a2iVNlPs.js",
+    "file": "assets/app-gjSF1LUR.js",
     "name": "app",
     "src": "resources/js/app.js",
-    "isEntry": true
+    "isEntry": true,
+    "imports": [
+      "_motion-BewGLnX9.js"
+    ],
+    "css": [
+      "assets/app-BjtHYd1l.css"
+    ]
+  },
+  "resources/js/services.js": {
+    "file": "assets/services-CK9vl0ix.js",
+    "name": "services",
+    "src": "resources/js/services.js",
+    "isEntry": true,
+    "imports": [
+      "_motion-BewGLnX9.js"
+    ]
   }
 }

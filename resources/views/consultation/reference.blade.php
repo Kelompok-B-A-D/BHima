@@ -13,7 +13,7 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     @endif
 </head>
-<body class="stitch-consultation-body has-mobile-tabbar min-h-screen overflow-x-hidden bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
+<body class="stitch-consultation-body has-mobile-tabbar min-h-screen overflow-x-clip bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
     <a
         href="#portal-main-content"
         class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-[#0066CC] focus:text-white focus:font-bold focus:shadow-lg"
@@ -21,7 +21,7 @@
         Lewati ke konten utama
     </a>
 
-    <div class="w-full overflow-x-hidden">
+    <div class="w-full overflow-x-clip">
         @include('partials.liquid-header', ['activeNav' => 'asisten-hukum'])
 
         <main id="portal-main-content" class="w-full pt-24 min-[641px]:pt-28 pb-10 min-[641px]:pb-14 px-4 min-[641px]:px-6 max-w-[1120px] mx-auto space-y-6 stitch-print-full">
@@ -75,7 +75,7 @@
                                 href="{{ $document['source_page_url'] }}"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                class="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E6F0FC] text-[#005EB8] border border-[#BFD7F5] text-xs font-bold hover:bg-[#D5E6FA] transition-colors"
+                                class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#E6F0FC] text-[#005EB8] border border-[#BFD7F5] text-xs font-bold hover:bg-[#D5E6FA] transition-colors"
                             >
                                 <span class="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_new</span>
                                 <span>Sumber Resmi JDIH</span>

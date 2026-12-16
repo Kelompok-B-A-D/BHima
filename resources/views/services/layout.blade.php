@@ -116,7 +116,7 @@
     />
 </body>
 @else
-<body class="stitch-liquid-body has-mobile-tabbar min-h-screen overflow-x-hidden bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
+<body class="stitch-liquid-body has-mobile-tabbar min-h-screen overflow-x-clip bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
     <a
         href="#portal-main-content"
         class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-[#0066CC] focus:text-white focus:font-bold focus:shadow-lg"
@@ -124,7 +124,7 @@
         Lewati ke konten utama
     </a>
 
-    <div class="w-full overflow-x-hidden">
+    <div class="w-full overflow-x-clip">
         @include('partials.liquid-header', ['activeNav' => 'layanan'])
 
         <main id="portal-main-content" class="w-full pt-24 min-[641px]:pt-28 pb-10 min-[641px]:pb-14 bg-transparent relative min-h-[calc(100vh-280px)] stitch-print-full">

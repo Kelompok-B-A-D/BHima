@@ -177,7 +177,7 @@
                 </div>
             </div>
 
-            <div class="flex flex-col min-[481px]:flex-row items-stretch min-[481px]:items-center justify-between gap-3 pt-1">
+            <div class="flex flex-col min-[768px]:flex-row items-stretch min-[768px]:items-center justify-between gap-3 pt-1">
                 <p class="text-xs min-[641px]:text-sm text-[#4A5366] font-semibold flex flex-wrap items-center gap-2" role="status">
                     <span class="text-[#0B1020] font-bold">{{ $records->total() }} informasi ditemukan.</span>
                     @foreach (collect($filters)->filter() as $name => $value)
@@ -295,7 +295,7 @@
     </section>
 
     @if ($records->hasPages())
-        <div class="surface-card p-4 min-[641px]:p-5">
+        <div class="surface-card bhima-pagination p-4 min-[641px]:p-5">
             {{ $records->links() }}
         </div>
     @endif

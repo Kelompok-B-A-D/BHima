@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Services\LegalAnalysisService;
 use App\Services\LegalRetrievalService;
 use App\Services\LlmQuotaService;
+use App\Services\Quota\LlmErrorRecord;
 use Carbon\Carbon;
 use Database\Seeders\LegalKnowledgeSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -557,5 +558,71 @@ class LlmQuotaFallbackPbi3Test extends TestCase
         $this->assertSame(400, $status['tokens_used']);
         $this->assertSame(1, $status['consecutive_failures']);
         $this->assertSame(1, $status['logs_summary']['error_count']);
+    }
+
+    /**
+     * Pengujian parameter object LlmErrorRecord pada recordError():
+     * clamping token negatif, flag affectsCircuit=false, pemotongan 64 karakter,
+     * serta pembukaan circuit breaker saat error beruntun mencapai ambang.
+     */
+    public function test_record_error_uses_parameter_object_for_circuit_and_log_accounting(): void
+    {
+        Carbon::setTestNow(Carbon::create(2026, 11, 24, 14, 0, 0, 'Asia/Jakarta'));
+
+        config([
+            'llm_quota.circuit_failure_threshold' => 2,
+            'llm_quota.circuit_cooldown_minutes' => 5,
+        ]);
+
+        $quotaService = app(LlmQuotaService::class);
+        $longValue = str_repeat('x', 80);
+
+        $firstCircuit = $quotaService->recordError(new LlmErrorRecord(
+            source: 'consultation',
+            provider: $longValue,
+            errorCode: $longValue,
+            sessionUuid: $longValue,
+            affectsCircuit: false,
+            promptTokens: -10,
+            completionTokens: 25,
+            totalTokens: 0,
+        ));
+
+        $this->assertFalse($firstCircuit);
+
+        $statusAfterIgnored = $quotaService->status();
+        $this->assertSame(25, $statusAfterIgnored['tokens_used']);
+        $this->assertSame(1, $statusAfterIgnored['requests_used']);
+        $this->assertSame(0, $statusAfterIgnored['consecutive_failures']);
+        $this->assertFalse($statusAfterIgnored['circuit_open']);
+
+        $log = DB::table('llm_usage_logs')->first();
+        $this->assertNotNull($log);
+        $this->assertSame('error', $log->status);
+        $this->assertSame(64, mb_strlen((string) $log->provider));
+        $this->assertSame(64, mb_strlen((string) $log->error_code));
+        $this->assertSame(64, mb_strlen((string) $log->session_uuid));
+        $this->assertSame(0, (int) $log->prompt_tokens);
+        $this->assertSame(25, (int) $log->completion_tokens);
+        $this->assertSame(25, (int) $log->total_tokens);
+
+        $secondCircuit = $quotaService->recordError(new LlmErrorRecord(
+            source: 'analysis',
+            provider: 'deepseek',
+            errorCode: 'http_error',
+        ));
+        $this->assertFalse($secondCircuit);
+
+        $thirdCircuit = $quotaService->recordError(new LlmErrorRecord(
+            source: 'analysis',
+            provider: 'deepseek',
+            errorCode: 'http_error',
+        ));
+        $this->assertTrue($thirdCircuit);
+
+        $finalStatus = $quotaService->status();
+        $this->assertTrue($finalStatus['circuit_open']);
+        $this->assertSame(2, $finalStatus['consecutive_failures']);
+        $this->assertSame(3, $finalStatus['logs_summary']['error_count']);
     }
 }

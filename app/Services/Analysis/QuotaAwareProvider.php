@@ -5,6 +5,7 @@ namespace App\Services\Analysis;
 use App\Contracts\AnalysisProvider;
 use App\Exceptions\AnalysisProviderException;
 use App\Services\LlmQuotaService;
+use App\Services\Quota\LlmErrorRecord;
 
 class QuotaAwareProvider implements AnalysisProvider
 {
@@ -68,16 +69,15 @@ class QuotaAwareProvider implements AnalysisProvider
             if ($e->errorCode === LlmQuotaService::REASON_MISSING_API_KEY) {
                 $this->quotaService->recordBlocked('analysis', $this->inner->name(), $e->errorCode, $sessionUuid);
             } else {
-                $this->quotaService->recordError(
-                    'analysis',
-                    $this->inner->name(),
-                    $e->errorCode,
-                    $sessionUuid,
-                    true,
-                    $e->promptTokens,
-                    $e->completionTokens,
-                    $e->totalTokens
-                );
+                $this->quotaService->recordError(new LlmErrorRecord(
+                    source: 'analysis',
+                    provider: $this->inner->name(),
+                    errorCode: $e->errorCode,
+                    sessionUuid: $sessionUuid,
+                    promptTokens: $e->promptTokens,
+                    completionTokens: $e->completionTokens,
+                    totalTokens: $e->totalTokens,
+                ));
             }
 
             throw $e;

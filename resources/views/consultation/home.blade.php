@@ -14,7 +14,7 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     @endif
 </head>
-<body class="stitch-beranda-body has-mobile-tabbar min-h-screen overflow-x-hidden bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
+<body class="stitch-beranda-body has-mobile-tabbar min-h-screen overflow-x-clip bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
     <a
         href="#portal-main-content"
         class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-[#0066CC] focus:text-white focus:font-bold focus:shadow-lg"
@@ -22,7 +22,7 @@
         Lewati ke konten utama
     </a>
 
-    <div id="beranda-app" class="w-full overflow-x-hidden">
+    <div id="beranda-app" class="w-full overflow-x-clip">
         @include('partials.liquid-header', ['activeNav' => 'beranda'])
 
         <main id="portal-main-content" class="w-full pt-20 bg-transparent relative min-h-[calc(100vh-280px)]">
@@ -101,7 +101,7 @@
                                             name="q"
                                             type="search"
                                             placeholder="Cari layanan, SOP perizinan, anggaran, atau regulasi..."
-                                            class="w-full min-h-[44px] bg-transparent text-sm min-[641px]:text-base text-[#0B1020] placeholder:text-[#4A5366] focus:outline-none min-w-0"
+                                            class="w-full min-h-[45px] bg-transparent text-sm min-[641px]:text-base text-[#0B1020] placeholder:text-[#4A5366] focus:outline-none min-w-0"
                                         >
                                     </div>
                                 </div>
@@ -124,7 +124,7 @@
                                     <button
                                         type="button"
                                         data-search-tag="Perekaman KTP Elektronik Gratis"
-                                        class="press-scale min-h-[44px] px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white text-xs font-semibold text-[#0B1020] border border-[#75849B] transition-colors inline-flex items-center justify-center min-[641px]:justify-start gap-1.5"
+                                        class="press-scale min-h-[45px] px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white text-xs font-semibold text-[#0B1020] border border-[#75849B] transition-colors inline-flex items-center justify-center min-[641px]:justify-start gap-1.5"
                                     >
                                         <span class="material-symbols-outlined text-[16px] text-[#0066CC] shrink-0" aria-hidden="true">badge</span>
                                         <span class="truncate">Perekaman KTP</span>
@@ -132,7 +132,7 @@
                                     <button
                                         type="button"
                                         data-search-tag="Bebas Pungli & Pelaporan Saber Pungli"
-                                        class="press-scale min-h-[44px] px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white text-xs font-semibold text-[#0B1020] border border-[#75849B] transition-colors inline-flex items-center justify-center min-[641px]:justify-start gap-1.5"
+                                        class="press-scale min-h-[45px] px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white text-xs font-semibold text-[#0B1020] border border-[#75849B] transition-colors inline-flex items-center justify-center min-[641px]:justify-start gap-1.5"
                                     >
                                         <span class="material-symbols-outlined text-[16px] text-[#0F766E] shrink-0" aria-hidden="true">gpp_good</span>
                                         <span class="truncate">Bebas Pungli</span>
@@ -140,7 +140,7 @@
                                     <button
                                         type="button"
                                         data-search-tag="Transparansi Dana & Keterbukaan Informasi"
-                                        class="press-scale min-h-[44px] px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white text-xs font-semibold text-[#0B1020] border border-[#75849B] transition-colors inline-flex items-center justify-center min-[641px]:justify-start gap-1.5"
+                                        class="press-scale min-h-[45px] px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white text-xs font-semibold text-[#0B1020] border border-[#75849B] transition-colors inline-flex items-center justify-center min-[641px]:justify-start gap-1.5"
                                     >
                                         <span class="material-symbols-outlined text-[16px] text-[#1E3A8A] shrink-0" aria-hidden="true">account_balance</span>
                                         <span class="truncate">Transparansi Dana</span>
@@ -148,7 +148,7 @@
                                     <button
                                         type="button"
                                         data-search-tag="SOP Izin Usaha Mikro & Ketenagakerjaan"
-                                        class="press-scale min-h-[44px] px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white text-xs font-semibold text-[#0B1020] border border-[#75849B] transition-colors inline-flex items-center justify-center min-[641px]:justify-start gap-1.5"
+                                        class="press-scale min-h-[45px] px-3.5 py-1.5 rounded-full bg-white/85 hover:bg-white text-xs font-semibold text-[#0B1020] border border-[#75849B] transition-colors inline-flex items-center justify-center min-[641px]:justify-start gap-1.5"
                                     >
                                         <span class="material-symbols-outlined text-[16px] text-[#0F766E] shrink-0" aria-hidden="true">storefront</span>
                                         <span class="truncate">SOP Izin Usaha Mikro</span>
@@ -194,15 +194,15 @@
                 <!-- 2. WIDE PILL STATS BAR (DESIGN (1).md Section 8: 3 Real Numbers, Thin Dividers) -->
                 <section class="max-w-[1200px] mx-auto w-full px-4 min-[641px]:px-6 pt-8 min-[641px]:pt-10 pb-6" aria-label="Ringkasan Cakupan Data BHIMA">
                     <div class="surface-card reveal-on-scroll !rounded-[28px] min-[641px]:!rounded-full px-6 py-5 min-[641px]:px-8 min-[641px]:py-5 grid grid-cols-1 min-[641px]:grid-cols-3 divide-y min-[641px]:divide-y-0 min-[641px]:divide-x divide-[#DCE4F0]">
-                        <div class="pb-3.5 min-[641px]:pb-0 min-[641px]:pr-6 flex items-baseline justify-between min-[641px]:flex-col min-[641px]:items-center gap-1">
+                        <div class="pb-3.5 min-[641px]:pb-0 min-[641px]:pr-6 flex items-baseline justify-between min-[641px]:flex-col min-[641px]:items-center min-[641px]:text-center gap-1">
                             <span class="text-2xl min-[641px]:text-3xl font-extrabold text-[#0B1020] tabular-nums">{{ $knowledgeStats['jdih'] }}</span>
                             <span class="text-xs font-semibold text-[#4A5366]">Peraturan JDIH Terverifikasi</span>
                         </div>
-                        <div class="py-3.5 min-[641px]:py-0 min-[641px]:px-6 flex items-baseline justify-between min-[641px]:flex-col min-[641px]:items-center gap-1">
+                        <div class="py-3.5 min-[641px]:py-0 min-[641px]:px-6 flex items-baseline justify-between min-[641px]:flex-col min-[641px]:items-center min-[641px]:text-center gap-1">
                             <span class="text-2xl min-[641px]:text-3xl font-extrabold text-[#0F766E] tabular-nums">{{ $knowledgeStats['sop'] }}</span>
                             <span class="text-xs font-semibold text-[#4A5366]">SOP Layanan Bebas Biaya</span>
                         </div>
-                        <div class="pt-3.5 min-[641px]:pt-0 min-[641px]:pl-6 flex items-baseline justify-between min-[641px]:flex-col min-[641px]:items-center gap-1">
+                        <div class="pt-3.5 min-[641px]:pt-0 min-[641px]:pl-6 flex items-baseline justify-between min-[641px]:flex-col min-[641px]:items-center min-[641px]:text-center gap-1">
                             <span class="text-2xl min-[641px]:text-3xl font-extrabold text-[#005EB8] tabular-nums">{{ $portalMetrics['chunks'] }}</span>
                             <span class="text-xs font-semibold text-[#4A5366]">Potongan Pasal Siap Telusur</span>
                         </div>
@@ -321,8 +321,8 @@
                     </div>
 
                     <div class="grid grid-cols-1 min-[641px]:grid-cols-2 min-[1008px]:grid-cols-12 gap-5 min-[1008px]:gap-6">
-                        <!-- Pengumuman 1 (Featured 7 cols x 2 rows) -->
-                        <article id="peraturan" class="surface-card card-interactive reveal-on-scroll min-[1008px]:col-span-7 min-[1008px]:row-span-2 p-6 min-[1008px]:p-8 flex flex-col justify-between scroll-mt-28 relative overflow-hidden">
+                        <!-- Pengumuman 1 (Featured: full span on tablet, 7 cols x 2 rows on desktop) -->
+                        <article id="peraturan" class="surface-card card-interactive reveal-on-scroll min-[641px]:col-span-2 min-[1008px]:col-span-7 min-[1008px]:row-span-2 p-6 min-[1008px]:p-8 flex flex-col justify-between scroll-mt-28 relative overflow-hidden">
                             <span class="absolute inset-x-0 top-0 h-1 bg-[#0F766E]" aria-hidden="true"></span>
                             <div class="space-y-4">
                                 <div class="flex items-center justify-between gap-2 flex-wrap">
