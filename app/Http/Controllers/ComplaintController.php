@@ -117,7 +117,7 @@ class ComplaintController extends Controller
 
         return back()->withInput()->with([
             'searched' => true,
-            'result' => $this->complaints->trackByTicket($data['tiket']),
+            'result' => $this->tracking->trackByTicket($data['tiket']),
         ]);
     }
 
@@ -145,7 +145,7 @@ class ComplaintController extends Controller
             ->withInput(['tiket' => $data['tiket']])
             ->with([
                 'searched' => true,
-                'result' => $this->complaints->trackByTicket($data['tiket']),
+                'result' => $this->tracking->trackByTicket($data['tiket']),
                 'eval_message' => $message,
                 'eval_ok' => $outcome === 'ok',
             ]);
