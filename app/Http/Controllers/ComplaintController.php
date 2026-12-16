@@ -33,9 +33,7 @@ class ComplaintController extends Controller
 
     public function create(Request $request)
     {
-        $uuid = (string) ($request->query('session')
-            ?: $request->query('session_id')
-            ?: ($request->hasSession() ? $request->session()->get('bhima_consultation_session_uuid') : ''));
+        $uuid = $this->resolveSessionUuid($request);
         $messageId = $request->filled('message_id') ? (int) $request->query('message_id') : null;
 
         $prefill = $this->complaints->prescreeningFor($uuid ?: null, $messageId);
@@ -121,7 +119,7 @@ class ComplaintController extends Controller
         ]);
     }
 
-        public function evaluate(Request $request)
+    public function evaluate(Request $request)
     {
         $data = $request->validate([
             'tiket' => ['required', 'regex:/^BHM-(\d{4}-\d{4,}|[A-Z0-9]{10})$/'],
@@ -178,5 +176,20 @@ class ComplaintController extends Controller
         return redirect()
             ->route('complaint.track', ['tiket' => $tiket])
             ->with('completeness_submitted', 'Kelengkapan berkas berhasil dikirim. Laporan Anda kembali masuk tahap pemeriksaan verifikator.');
+    }
+
+    // Ambil UUID sesi konsultasi dari URL, kalau tidak ada pakai yang tersimpan di session.
+    private function resolveSessionUuid(Request $request): string
+    {
+        $fromQuery = $request->query('session') ?: $request->query('session_id');
+        if ($fromQuery) {
+            return (string) $fromQuery;
+        }
+
+        if (! $request->hasSession()) {
+            return '';
+        }
+
+        return (string) $request->session()->get('bhima_consultation_session_uuid', '');
     }
 }
