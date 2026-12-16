@@ -312,8 +312,7 @@
                             <h2 class="type-h2 text-[#0B1020] mt-1">Rujukan Regulasi &amp; Pengumuman Resmi</h2>
                         </div>
                         <a
-                            href="#pencarian-regulasi"
-                            data-show-all-docs="1"
+                            href="{{ route('jdih.index') }}"
                             class="min-h-[44px] inline-flex items-center gap-1 text-[#005EB8] hover:text-[#004285] text-sm font-bold transition-colors self-start min-[641px]:self-auto"
                         >
                             <span>Arsip Regulasi Selengkapnya</span>

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\Analysis\DeepSeekProvider;
 use App\Services\ComplaintService;
+use App\Services\JdihCatalogService;
 use App\Services\LegalAnalysisService;
 use App\Services\LegalAssistantService;
 use App\Services\LegalIngestionService;
@@ -479,6 +480,13 @@ class ConsultationController extends Controller
      */
     public function reference(string $key)
     {
+        if (Str::startsWith(strtoupper($key), 'JDIH-')) {
+            $detail = app(JdihCatalogService::class)->detail($key);
+            if ($detail !== null) {
+                return view('consultation.reference', $detail);
+            }
+        }
+
         $record = DB::table('dashboard_records')
             ->whereIn('collection', ['documents', 'contents'])
             ->where('record_key', $key)
