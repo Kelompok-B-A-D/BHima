@@ -114,6 +114,36 @@ class ComplaintController extends Controller
         ]);
     }
 
+        public function evaluate(Request $request)
+    {
+        $data = $request->validate([
+            'tiket' => ['required', 'regex:/^BHM-(\d{4}-\d{4,}|[A-Z0-9]{10})$/'],
+            'rating' => 'required|integer|between:1,5',
+            'masukan' => 'nullable|string|max:1000',
+        ], [
+            'rating.required' => 'Pilih penilaian bintang 1 sampai 5.',
+            'rating.between' => 'Penilaian harus antara 1 sampai 5.',
+        ]);
+
+        $outcome = $this->complaints->evaluate($data['tiket'], (int) $data['rating'], $data['masukan'] ?? null);
+
+        $message = match ($outcome) {
+            'ok' => 'Terima kasih, penilaian Anda sudah tersimpan.',
+            'already' => 'Penilaian untuk tiket ini sudah pernah dikirim.',
+            'not_done' => 'Evaluasi baru dapat diisi setelah laporan selesai.',
+            default => 'Tiket tidak ditemukan.',
+        };
+
+        return redirect()->route('complaint.track')
+            ->withInput(['tiket' => $data['tiket']])
+            ->with([
+                'searched' => true,
+                'result' => $this->complaints->trackByTicket($data['tiket']),
+                'eval_message' => $message,
+                'eval_ok' => $outcome === 'ok',
+            ]);
+    }
+    
     public function submitCompleteness(Request $request, string $tiket)
     {
         $data = $request->validate([

@@ -269,6 +269,7 @@ class ComplaintService
             'category' => $p['category'] ?? null,
             'date' => isset($p['date']) ? Carbon::parse($p['date'])->locale('id')->translatedFormat('d M Y') : null,
             'agency' => $p['agency'] ?? null,
+            'evaluation' => $p['evaluation'] ?? null,
             'history' => $history,
             'rejection_reason' => $p['rejection_reason'] ?? null,
             'requested_documents' => array_values(array_filter(
@@ -285,5 +286,43 @@ class ComplaintService
                 'updated_at' => $fmt($p['follow_up']['updated_at'] ?? null),
             ] : null,
         ];
+    }
+
+     public function evaluate(string $ticket, int $rating, ?string $comment): string
+    {
+        return DB::transaction(function () use ($ticket, $rating, $comment) {
+            $record = DB::table('dashboard_records')
+                ->where('collection', 'complaints')
+                ->where('record_key', $ticket)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $record) {
+                return 'not_found';
+            }
+
+            $p = json_decode($record->payload, true) ?: [];
+
+            if (($p['status'] ?? '') !== 'Selesai') {
+                return 'not_done';
+            }
+            if (! empty($p['evaluation'])) {
+                return 'already';
+            }
+
+            $clean = trim(strip_tags((string) $comment));
+            $p['evaluation'] = [
+                'rating' => $rating,
+                'comment' => $clean !== '' ? Str::limit($clean, 1000, '') : null,
+                'date' => now()->toIso8601String(),
+            ];
+
+            DB::table('dashboard_records')
+                ->where('collection', 'complaints')
+                ->where('record_key', $ticket)
+                ->update(['payload' => json_encode($p, JSON_UNESCAPED_UNICODE), 'updated_at' => now()]);
+
+            return 'ok';
+        });
     }
 }

@@ -40,6 +40,7 @@ Route::post('/lacak/{tiket}/lengkapi', [ComplaintController::class, 'submitCompl
     ->middleware('throttle:10,1')
     ->where('tiket', 'BHM-[0-9]{4}-[A-Z0-9]{4,}')
     ->name('complaint.completeness');
+Route::post('/lacak/evaluasi', [ComplaintController::class, 'evaluate'])->middleware('throttle:10,1')->name('complaint.evaluate');
 
 // Service catalog uses the existing contents collection.
 Route::get('/layanan', [ServiceContentController::class, 'index'])->name('services.index');
