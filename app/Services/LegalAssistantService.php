@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Services\Analysis\DeepSeekProvider;
+use App\Services\Quota\LlmErrorRecord;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -381,27 +382,36 @@ class LegalAssistantService
                                 ];
                             }
 
-                            $quotaService->recordError(
-                                'consultation',
-                                'api',
-                                'invalid_response',
-                                $sessionUuid,
-                                true,
-                                $promptTokens,
-                                $completionTokens,
-                                $totalTokens
-                            );
+                            $quotaService->recordError(new LlmErrorRecord(
+                                source: 'consultation',
+                                provider: 'api',
+                                errorCode: 'invalid_response',
+                                sessionUuid: $sessionUuid,
+                                promptTokens: $promptTokens,
+                                completionTokens: $completionTokens,
+                                totalTokens: $totalTokens,
+                            ));
                             $fallbackTriggered = true;
                             $fallbackReason = 'http_error';
                         } elseif ($response->status() === 429) {
-                            $quotaService->recordError('consultation', 'api', 'rate_limit', $sessionUuid);
+                            $quotaService->recordError(new LlmErrorRecord(
+                                source: 'consultation',
+                                provider: 'api',
+                                errorCode: 'rate_limit',
+                                sessionUuid: $sessionUuid,
+                            ));
                             $fallbackTriggered = true;
                             $fallbackReason = 'rate_limit';
                             Log::warning('LLM API mengembalikan HTTP 429 saat generasi jawaban konsultasi.', [
                                 'status' => 429,
                             ]);
                         } else {
-                            $quotaService->recordError('consultation', 'api', 'http_error', $sessionUuid);
+                            $quotaService->recordError(new LlmErrorRecord(
+                                source: 'consultation',
+                                provider: 'api',
+                                errorCode: 'http_error',
+                                sessionUuid: $sessionUuid,
+                            ));
                             $fallbackTriggered = true;
                             $fallbackReason = 'http_error';
                             Log::error('LLM API mengembalikan status gagal saat generasi jawaban konsultasi.', [
@@ -409,14 +419,24 @@ class LegalAssistantService
                             ]);
                         }
                     } catch (ConnectionException $e) {
-                        $quotaService->recordError('consultation', 'api', 'timeout', $sessionUuid);
+                        $quotaService->recordError(new LlmErrorRecord(
+                            source: 'consultation',
+                            provider: 'api',
+                            errorCode: 'timeout',
+                            sessionUuid: $sessionUuid,
+                        ));
                         $fallbackTriggered = true;
                         $fallbackReason = 'timeout';
                         Log::error('Koneksi LLM API timeout saat generasi jawaban konsultasi.', [
                             'error' => $e->getMessage(),
                         ]);
                     } catch (\Throwable $e) {
-                        $quotaService->recordError('consultation', 'api', 'network_error', $sessionUuid);
+                        $quotaService->recordError(new LlmErrorRecord(
+                            source: 'consultation',
+                            provider: 'api',
+                            errorCode: 'network_error',
+                            sessionUuid: $sessionUuid,
+                        ));
                         $fallbackTriggered = true;
                         $fallbackReason = 'http_error';
                         Log::error('Koneksi LLM API gagal saat generasi jawaban konsultasi.', [

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Services\Quota\LlmErrorRecord;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -171,23 +172,12 @@ class LlmQuotaService
      *
      * @return bool True bila circuit breaker dalam kondisi terbuka sesudah error ini
      */
-    public function recordError(
-        string $source,
-        string $provider,
-        string $errorCode,
-        ?string $sessionUuid = null,
-        bool $affectsCircuit = true,
-        int $promptTokens = 0,
-        int $completionTokens = 0,
-        int $totalTokens = 0,
-    ): bool {
+    public function recordError(LlmErrorRecord $error): bool
+    {
         if (! $this->tablesReady()) {
             return false;
         }
 
-        $prompt = max(0, $promptTokens);
-        $completion = max(0, $completionTokens);
-        $total = $totalTokens > 0 ? $totalTokens : ($prompt + $completion);
         $now = $this->now();
         $today = $now->toDateString();
         $timestamp = $now->toDateTimeString();
@@ -197,19 +187,12 @@ class LlmQuotaService
 
         try {
             DB::transaction(function () use (
+                $error,
                 $today,
                 $timestamp,
                 $now,
-                $source,
-                $provider,
-                $errorCode,
-                $sessionUuid,
-                $affectsCircuit,
                 $threshold,
                 $cooldownMinutes,
-                $prompt,
-                $completion,
-                $total,
                 &$circuitOpened
             ) {
                 $this->ensureDailyRow($today, $timestamp);
@@ -220,12 +203,12 @@ class LlmQuotaService
                     ->first();
 
                 $updates = ['updated_at' => $timestamp];
-                if ($total > 0) {
-                    $updates['tokens_used'] = ((int) ($row->tokens_used ?? 0)) + $total;
+                if ($error->totalTokens > 0) {
+                    $updates['tokens_used'] = ((int) ($row->tokens_used ?? 0)) + $error->totalTokens;
                     $updates['requests_used'] = ((int) ($row->requests_used ?? 0)) + 1;
                 }
 
-                if ($affectsCircuit) {
+                if ($error->affectsCircuit) {
                     $failures = ((int) ($row->consecutive_failures ?? 0)) + 1;
                     $openUntil = $row->circuit_open_until;
 
@@ -240,7 +223,7 @@ class LlmQuotaService
                     $updates['circuit_open_until'] = $openUntil;
                 }
 
-                if ($affectsCircuit || $total > 0) {
+                if ($error->affectsCircuit || $error->totalTokens > 0) {
                     DB::table('llm_daily_usage')
                         ->where('usage_date', $today)
                         ->update($updates);
@@ -248,21 +231,21 @@ class LlmQuotaService
 
                 DB::table('llm_usage_logs')->insert([
                     'usage_date' => $today,
-                    'source' => $this->normalizeSource($source),
-                    'provider' => mb_substr($provider, 0, 64),
-                    'prompt_tokens' => $prompt,
-                    'completion_tokens' => $completion,
-                    'total_tokens' => $total,
+                    'source' => $this->normalizeSource($error->source),
+                    'provider' => mb_substr($error->provider, 0, 64),
+                    'prompt_tokens' => $error->promptTokens,
+                    'completion_tokens' => $error->completionTokens,
+                    'total_tokens' => $error->totalTokens,
                     'status' => 'error',
-                    'error_code' => mb_substr($errorCode, 0, 64),
-                    'session_uuid' => $sessionUuid ? mb_substr($sessionUuid, 0, 64) : null,
+                    'error_code' => mb_substr($error->errorCode, 0, 64),
+                    'session_uuid' => $error->sessionUuid ? mb_substr($error->sessionUuid, 0, 64) : null,
                     'created_at' => $timestamp,
                 ]);
             });
         } catch (\Throwable $e) {
             Log::warning('LlmQuotaService: Gagal mencatat error panggilan LLM.', [
-                'source' => $source,
-                'error_code' => $errorCode,
+                'source' => $error->source,
+                'error_code' => $error->errorCode,
                 'error' => $e->getMessage(),
             ]);
         }
