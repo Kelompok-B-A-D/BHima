@@ -71,88 +71,132 @@ class ComplaintService
 
     // Simpan pengaduan warga ke dashboard_records (collection 'complaints').
 
-    public function create(array $input, array $files = []): string
+    public function create (array $input, array $files = []): string
     {
-        $anon = (bool) ($input['is_anonim'] ?? false);
         $prefill = $this->prescreeningFor($input['session_uuid'] ?? null);
-
-        return DB::transaction(function () use ($input, $files, $anon, $prefill) {
-            // Samakan dengan kunci yang dipakai dashboard supaya dua pengaduan tidak mendapat nomor sama
+        
+        return DB::transaction(function () use ($input, $files, $prefill) {
             DB::table('users')->orderBy('id')->lockForUpdate()->get(['id']);
+
             $ticket = $this->newTicket();
             $now = now();
+            $attachments = $this->storeAttachments($ticket, $files);
+            $payload = $this->buildComplaintPayload($ticket, $now, $input, $attachments, $prefill);
 
-            $attachments = [];
-            foreach ($files as $file) {
-                $attachments[] = [
-                    'name' => $file->getClientOriginalName(),
-                    'path' => $file->store('complaints/'.$ticket, 'local'),
-                    'mime' => $file->getMimeType(),
-                    'size' => $file->getSize(),
-                ];
-            }
-
-            $references = collect($prefill['citations'] ?? [])
-                ->map(fn ($c) => trim(data_get($c, 'document_name', 'Rujukan').' ('.data_get($c, 'document_number', '-').') '.data_get($c, 'article_label', '')))
-                ->filter()->values()->all();
-
-            $aiSummary = $prefill['answer'] ?? null;
-            if (! empty($prefill['legal_analysis']['pasal_relevan']) && is_array($prefill['legal_analysis']['pasal_relevan'])) {
-                $lines = [];
-                foreach ($prefill['legal_analysis']['pasal_relevan'] as $p) {
-                    $lines[] = '- '.($p['pasal'] ?? '').' ('.($p['dokumen'] ?? '').'): '.($p['penjelasan_awam'] ?? '');
-                }
-                foreach ($prefill['legal_analysis']['ancaman_sanksi'] ?? [] as $s) {
-                    $lines[] = '- Estimasi Sanksi '.($s['pasal'] ?? '').' ['.strtoupper((string) ($s['jenis'] ?? 'lainnya')).']: '.($s['bunyi_sanksi_ringkas'] ?? '');
-                }
-                if (! empty($lines)) {
-                    $aiSummary = implode("\n", $lines);
-                }
-            }
-
-            $payload = [
-                'id' => $ticket,
-                'date' => $now->toDateString(),
-                'category' => $input['kategori'],
-                'reporter' => $anon ? 'Anonim' : $input['nama_pelapor'],
-                'contact' => $anon ? null : ($input['kontak'] ?? null),
-                'summary' => Str::limit($input['uraian'], 140),
-                'status' => 'Baru',
-                'priority' => 'Sedang',
-                'officer' => null,
-                'reported' => $input['instansi_terlapor'],
-                'location' => $input['lokasi'],
-                'incidentDate' => $input['tanggal_kejadian'],
-                'chronology' => $input['uraian'],
-                'agency' => null,
-                'ai' => $aiSummary,
-                'references' => $references,
-                'attachments' => $attachments,
-                'notes' => [],
-                'history' => [['date' => $now->toIso8601String(), 'text' => 'received · Baru']],
-                'consultation_session_uuid' => $prefill['session_uuid'] ?? null,
-                'consultation_message_id' => $prefill['message_id'] ?? null,
-            ];
-
-            $insertData = [
-                'collection' => 'complaints',
-                'record_key' => $ticket,
-                'payload' => json_encode($payload, JSON_UNESCAPED_UNICODE),
-                'assigned_to' => null,
-                'file_path' => null,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ];
-
-            if (Schema::hasColumn('dashboard_records', 'consultation_session_id')) {
-                $insertData['consultation_session_id'] = $prefill['session_id'] ?? null;
-                $insertData['consultation_message_id'] = $prefill['message_id'] ?? null;
-            }
-
-            DB::table('dashboard_records')->insert($insertData);
-
+            $this->insertComplaintRecord($ticket, $now, $payload, $prefill);
             return $ticket;
         });
+    }
+
+    private function storeAttachments(string $ticket, array $files): array
+    {
+        $attachments = [];
+        foreach ($files as $file) {
+            $attachments[] = [
+                'name' => $file->getClientOriginalName(),
+                'path' => $file->store('complaints/'.$ticket, 'local'),
+                'mime' => $file->getMimeType(),
+                'size' => $file->getSize(),
+            ];
+        }
+        return $attachments;
+    }
+
+    private function formatReferences(?array $prefill): array {
+        return collect($prefill['citations'] ?? [])
+            ->map(fn ($c) => trim(
+                data_get($c, 'document_name', 'Rujuan')
+                .' ('.data_get($c, 'document_number', '-').')'
+                .data_get($c, 'article_label', '')
+            ))
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    private function buildAiSummary(?array $prefill): ?string
+    {
+        $fallbackSummary = $prefill['answer'] ?? null;
+        $relevantArticles = $prefill['legal_analysis']['pasal_relevan'] ?? null;
+
+        // Guard Claude 1: Kembalikan jawaban mentah jika tidak ada analisis pasal relevan
+        if (empty($relevantArticles) || ! is_array($relevantArticles)) {
+            return $fallbackSummary;
+        }
+
+        $lines = [];
+
+        foreach ($relevantArticles as $article) {
+            $lines[] = '- '.($article['pasal'] ?? '').' ('.($article['dokumen'] ?? '').'): '.($article['penjelasan_awam'] ?? '');
+        }
+
+        foreach ($prefill['legal_analysis']['ancaman_sanksi'] ?? [] as $sanction) {
+            $type = strtoupper((string) ($sanction['jenis'] ?? 'lainnya'));
+            $lines[] = '- Estimasi Sanksi '.($sanction['pasal'] ?? '')." [{$type}]: ".($sanction['bunyi_sanksi_ringkas'] ?? '');
+        }
+
+        // Guard Clause 2: Kembalikan fallback jika hasil formatting kosong
+        if (empty($lines)) {
+            return $fallbackSummary;
+        }
+
+        return implode("\n", $lines);
+    }
+
+    private function buildComplaintPayLoad(
+        string $ticket,
+        Carbon $now,
+        array $input,
+        array $attachments,
+        ?array $prefill
+    ): array {
+        $isAnonymous = (bool) ($input['is_anonim'] ?? false);
+
+        return [
+            'id' => $ticket,
+            'date' => $now->toIso8601String(),
+            'status' => 'Baru',
+            'category' => $input['kategori'] ?? null,
+            'agency' => $input['instansi_terlapor'] ?? null,
+            'incident_date' => $input['tanggal_kejadian'] ?? null,
+            'location' => $input['lokasi'] ?? null,
+            'description' => $input['uraian'] ?? null,
+            'is_anonymous' => $isAnonymous,
+            'reporter' => $isAnonymous ? 'Anonim' : ($input['nama_pelapor'] ?? null),
+            'contact' => $input['kontak'] ?? null,
+            'attachments' => $attachments,
+            'ai' => $this->buildAiSummary($prefill),
+            'references' => $this->formatReferences($prefill),
+            'summary' => Str::limit($input['uraian'], 140),
+            'priority' => 'Sedang',
+            'officer' => null,
+            'reported' => $input['instansi_terlapor'] ?? null,
+            'chronology' => $input['uraian'],
+            'notes' => [],
+            'history' => [['date' => $now->toIso8601String(), 'text' => 'received · Baru']],
+            'consultation_session_uuid' => $prefill['session_uuid'] ?? null,
+            'consultation_message_id' => $prefill['message_id'] ?? null,
+        ];
+    }
+
+    private function insertComplaintRecord(string $ticket, Carbon $now, array $payload, ?array $prefill): void
+    {
+        $insertData = [
+            'collection' => 'complaints',
+            'record_key' => $ticket,
+            'payload' => json_encode($payload, JSON_UNESCAPED_UNICODE),
+            'assigned_to' => null,
+            'file_path' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ];
+
+        if (Schema::hasColumn('dashboard_records', 'consultation_session_id')) {
+            $insertData['consultation_session_id'] = $prefill['session_id'] ?? null;
+            $insertData['consultation_message_id'] = $prefill['message_id'] ?? null;
+        }
+
+        DB::table('dashboard_records')->insert($insertData);
     }
 
     public function submitCompleteness(string $ticket, string $note, array $files = []): void
