@@ -90,13 +90,13 @@
 
                 <!-- Flash Success Message -->
                 @if (session('completeness_submitted'))
-                    <div role="status" class="rounded-[20px] bg-[#DCFCE7] border border-[#BBF7D0] text-[#166534] p-4 min-[641px]:p-5 flex items-start gap-3">
+                    <output class="rounded-[20px] bg-[#DCFCE7] border border-[#BBF7D0] text-[#166534] p-4 min-[641px]:p-5 flex items-start gap-3">
                         <span class="material-symbols-outlined text-[22px] shrink-0 mt-0.5" aria-hidden="true">check_circle</span>
                         <div class="space-y-1 text-xs min-[641px]:text-sm">
                             <strong class="font-bold block">Kelengkapan Berkas Diterima</strong>
                             <p>{{ session('completeness_submitted') }}</p>
                         </div>
-                    </div>
+                    </output>
                 @endif
 
                 <!-- Server Validation Errors -->

@@ -1,10 +1,10 @@
 {
-  "_motion-BewGLnX9.js": {
-    "file": "assets/motion-BewGLnX9.js",
+  "_motion-ly40RQo3.js": {
+    "file": "assets/motion-ly40RQo3.js",
     "name": "motion"
   },
   "resources/css/app.css": {
-    "file": "assets/app-CKOMFH6b.css",
+    "file": "assets/app-Cf3Oi6a_.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -13,24 +13,24 @@
     ]
   },
   "resources/js/app.js": {
-    "file": "assets/app-gjSF1LUR.js",
+    "file": "assets/app-g7noiuuQ.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
     "imports": [
-      "_motion-BewGLnX9.js"
+      "_motion-ly40RQo3.js"
     ],
     "css": [
       "assets/app-BjtHYd1l.css"
     ]
   },
   "resources/js/services.js": {
-    "file": "assets/services-CK9vl0ix.js",
+    "file": "assets/services-kJV2d7Mo.js",
     "name": "services",
     "src": "resources/js/services.js",
     "isEntry": true,
     "imports": [
-      "_motion-BewGLnX9.js"
+      "_motion-ly40RQo3.js"
     ]
   }
 }

@@ -24,7 +24,7 @@
             @csrf
             <label>
                 Email kedinasan
-                <input type="email" name="email" value="{{ old('email') }}" placeholder="admin@bhima.go.id" required autocomplete="username" autofocus>
+                <input type="email" name="email" value="{{ old('email') }}" placeholder="admin@bhima.go.id" required autocomplete="username">
             </label>
             <label>
                 Kata sandi

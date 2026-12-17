@@ -147,10 +147,9 @@
                         </div>
 
                         <!-- Loading State Banner -->
-                        <div
+                        <output
                             id="chat-loading"
                             hidden
-                            role="status"
                             aria-live="assertive"
                             class="mx-4 min-[641px]:mx-6 my-2.5 p-4 bg-[#E6F0FC] border border-[#BFD7F5] rounded-[16px] flex items-center gap-3 text-[#005EB8]"
                         >
@@ -159,13 +158,12 @@
                                 <strong class="block font-bold text-[#0B1020]">Sedang mencocokkan pasal JDIH &amp; SOP layanan...</strong>
                                 <span class="text-[#4A5366] text-xs">Meringkas kronologi, mencari kemiripan pasal, lalu memverifikasi sitasi resmi</span>
                             </div>
-                        </div>
+                        </output>
 
                         <!-- Fallback Mode Banner (PBI 3: Kuota Harian / Gangguan AI -> Katalog JDIH) -->
-                        <div
+                        <output
                             id="chat-fallback-banner"
                             hidden
-                            role="status"
                             aria-live="polite"
                             class="mx-4 min-[641px]:mx-6 my-2.5 p-4 bg-[#FEF3C7] border border-[#F5D07A] rounded-[16px] flex items-start gap-3 text-[#92400E]"
                         >
@@ -174,7 +172,7 @@
                                 <strong class="block font-bold text-[#78350F]">Mode Katalog JDIH Aktif</strong>
                                 <span id="chat-fallback-banner-text" class="block leading-relaxed">Layanan analisis AI sedang dibatasi. Berikut rekomendasi pasal dari katalog JDIH.</span>
                             </div>
-                        </div>
+                        </output>
 
                         <!-- Error Banner -->
                         <div

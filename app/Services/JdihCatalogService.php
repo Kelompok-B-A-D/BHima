@@ -25,19 +25,10 @@ class JdihCatalogService
         $categories = $documents->pluck('topic')->filter()->unique()->sort()->values()->all();
 
         $filtered = $documents->filter(function (array $document) use ($q, $category, $number): bool {
-            if ($category !== '' && $document['topic'] !== $category) {
-                return false;
-            }
+            $matchesCategory = $category === '' || $document['topic'] === $category;
+            $matchesNumber = $number === '' || Str::contains(Str::lower($document['number']), $number);
 
-            if ($number !== '' && ! Str::contains(Str::lower($document['number']), $number)) {
-                return false;
-            }
-
-            if ($q === '') {
-                return true;
-            }
-
-            return Str::contains(Str::lower(implode(' ', [
+            return $matchesCategory && $matchesNumber && ($q === '' || Str::contains(Str::lower(implode(' ', [
                 $document['key'],
                 $document['title'],
                 $document['type'],
@@ -46,7 +37,7 @@ class JdihCatalogService
                 $document['topic'],
                 $document['summary'],
                 $document['searchable_content'],
-            ])), $q);
+            ])), $q));
         })->values();
 
         $perPage = in_array((int) ($filters['per_page'] ?? 12), [12, 24], true)
@@ -119,7 +110,8 @@ class JdihCatalogService
 
         return $chunksByDocument->map(function (Collection $chunks, string $key) use ($records, $manifest): array {
             $record = $records->get($key);
-            $payload = $record ? (json_decode((string) $record->payload, true) ?: []) : [];
+            $decodedPayload = json_decode((string) $record?->payload, true);
+            $payload = is_array($decodedPayload) ? $decodedPayload : [];
             $first = $chunks->first();
             $entry = $manifest[$key] ?? [];
             $number = $payload['number'] ?? $first?->document_number ?? '-';

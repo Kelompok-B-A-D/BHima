@@ -84,72 +84,34 @@ class LegalAnalysisService
     {
         $normalizedChunks = $this->normalizeChunks($chunks);
         $provider = $customProvider ?? $this->resolveProvider();
-        if ($sessionUuid !== null) {
-            if ($provider instanceof QuotaAwareProvider || $provider instanceof DeepSeekProvider) {
-                $provider->setSessionUuid($sessionUuid);
-            }
+        if ($sessionUuid !== null && ($provider instanceof QuotaAwareProvider || $provider instanceof DeepSeekProvider)) {
+            $provider->setSessionUuid($sessionUuid);
         }
         $verdictRequested = $this->detectVerdictQuestion($chronology);
 
         if (empty($normalizedChunks)) {
-            $emptyNote = 'Konteks pasal JDIH atau SOP layanan yang ditemukan belum cukup relevan dengan kronologi yang disampaikan. Silakan gunakan tombol Ajukan Pengaduan agar permasalahan Anda ditinjau langsung oleh petugas verifikator BHIMA.';
-            if ($verdictRequested) {
-                $emptyNote = (string) config('legal_analysis.verdict_guardrail_note').' '.$emptyNote;
-            }
-
-            return [
-                'rujukan' => [],
-                'pasal_relevan' => [],
-                'ancaman_sanksi' => [],
-                'perlu_eskalasi' => true,
-                'catatan' => $emptyNote,
-                'meta' => [
-                    'mode' => 'ai',
-                    'fallback_reason' => null,
-                    'provider' => $provider->name(),
-                    'status' => 'out_of_scope',
-                    'error' => null,
-                    'removed_entries_count' => 0,
-                    'verdict_guardrail_triggered' => $verdictRequested,
-                    'sanction_label' => (string) config('legal_analysis.sanction_label', 'berdasarkan bunyi pasal, bukan prediksi putusan'),
-                    'disclaimer' => (string) config('legal_analysis.disclaimer'),
-                ],
-            ];
+            return $this->buildOutOfScopeResponse($provider, $verdictRequested);
         }
 
         $maskedChronology = DeepSeekProvider::maskPersonalIdentifiers($chronology);
-        $rawResult = null;
-        $maxRetries = 1;
+        $fallbackReason = null;
 
         try {
-            for ($attempt = 0; $attempt <= $maxRetries; $attempt++) {
-                $candidate = $provider->analyze($maskedChronology, $normalizedChunks);
-                if (self::isValidSchema($candidate)) {
-                    $rawResult = $candidate;
-                    break;
-                }
-
-                Log::warning('LegalAnalysisService: Keluaran provider tidak memenuhi skema tetap.', [
-                    'provider' => $provider->name(),
-                    'attempt' => $attempt + 1,
-                ]);
-            }
-
-            if ($rawResult === null) {
-                throw new AnalysisProviderException(
-                    'Format hasil analisis belum sesuai skema standar.',
-                    'invalid_json'
-                );
-            }
+            $rawResult = $this->attemptProviderAnalysis($provider, $maskedChronology, $normalizedChunks);
         } catch (AnalysisProviderException $e) {
-            return $this->buildCatalogFallbackResponse($maskedChronology, $normalizedChunks, $e->errorCode, $verdictRequested);
+            $rawResult = null;
+            $fallbackReason = $e->errorCode;
         } catch (\Throwable $e) {
             Log::error('LegalAnalysisService: Kegagalan saat memproses analisis pasal.', [
                 'provider' => $provider->name(),
                 'error' => $e->getMessage(),
             ]);
+            $rawResult = null;
+            $fallbackReason = 'http_error';
+        }
 
-            return $this->buildCatalogFallbackResponse($maskedChronology, $normalizedChunks, 'http_error', $verdictRequested);
+        if ($rawResult === null) {
+            return $this->buildCatalogFallbackResponse($maskedChronology, $normalizedChunks, $fallbackReason ?? 'http_error', $verdictRequested);
         }
 
         $validated = $this->validateAndFilterOutput($rawResult, $normalizedChunks, $verdictRequested);
@@ -172,6 +134,60 @@ class LegalAnalysisService
                 'disclaimer' => (string) config('legal_analysis.disclaimer'),
             ],
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildOutOfScopeResponse(AnalysisProvider $provider, bool $verdictRequested): array
+    {
+        $emptyNote = 'Konteks pasal JDIH atau SOP layanan yang ditemukan belum cukup relevan dengan kronologi yang disampaikan. Silakan gunakan tombol Ajukan Pengaduan agar permasalahan Anda ditinjau langsung oleh petugas verifikator BHIMA.';
+        if ($verdictRequested) {
+            $emptyNote = (string) config('legal_analysis.verdict_guardrail_note').' '.$emptyNote;
+        }
+
+        return [
+            'rujukan' => [],
+            'pasal_relevan' => [],
+            'ancaman_sanksi' => [],
+            'perlu_eskalasi' => true,
+            'catatan' => $emptyNote,
+            'meta' => [
+                'mode' => 'ai',
+                'fallback_reason' => null,
+                'provider' => $provider->name(),
+                'status' => 'out_of_scope',
+                'error' => null,
+                'removed_entries_count' => 0,
+                'verdict_guardrail_triggered' => $verdictRequested,
+                'sanction_label' => (string) config('legal_analysis.sanction_label', 'berdasarkan bunyi pasal, bukan prediksi putusan'),
+                'disclaimer' => (string) config('legal_analysis.disclaimer'),
+            ],
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $normalizedChunks
+     * @return array<string, mixed>
+     */
+    private function attemptProviderAnalysis(AnalysisProvider $provider, string $maskedChronology, array $normalizedChunks): array
+    {
+        for ($attempt = 0; $attempt <= 1; $attempt++) {
+            $candidate = $provider->analyze($maskedChronology, $normalizedChunks);
+            if (self::isValidSchema($candidate)) {
+                return $candidate;
+            }
+
+            Log::warning('LegalAnalysisService: Keluaran provider tidak memenuhi skema tetap.', [
+                'provider' => $provider->name(),
+                'attempt' => $attempt + 1,
+            ]);
+        }
+
+        throw new AnalysisProviderException(
+            'Format hasil analisis belum sesuai skema standar.',
+            'invalid_json'
+        );
     }
 
     /**
@@ -200,42 +216,71 @@ class LegalAnalysisService
             return false;
         }
 
-        if (! is_bool($data['perlu_eskalasi']) || ! is_string($data['catatan'])) {
-            return false;
-        }
+        return is_bool($data['perlu_eskalasi'])
+            && is_string($data['catatan'])
+            && self::isValidRujukanList($data['rujukan'])
+            && self::isValidPasalList($data['pasal_relevan'])
+            && self::isValidSanksiList($data['ancaman_sanksi']);
+    }
 
-        foreach ($data['rujukan'] as $item) {
-            if (! is_array($item)
-                || ! isset($item['dokumen'], $item['nomor_tahun'], $item['tautan'])
-                || ! is_string($item['dokumen'])
-                || ! is_string($item['nomor_tahun'])
-                || ! is_string($item['tautan'])
-            ) {
+    private static function isValidRujukanList(array $items): bool
+    {
+        foreach ($items as $item) {
+            if (! self::isValidRujukanItem($item)) {
                 return false;
             }
         }
 
-        foreach ($data['pasal_relevan'] as $item) {
-            if (! is_array($item)
-                || ! isset($item['pasal'], $item['dokumen'], $item['penjelasan_awam'], $item['alasan_terkait_kronologi'])
-                || ! is_string($item['pasal'])
-                || ! is_string($item['dokumen'])
-                || ! is_string($item['penjelasan_awam'])
-                || ! is_string($item['alasan_terkait_kronologi'])
-            ) {
+        return true;
+    }
+
+    private static function isValidRujukanItem(mixed $item): bool
+    {
+        return is_array($item) && self::hasValidStringFields($item, ['dokumen', 'nomor_tahun', 'tautan']);
+    }
+
+    private static function isValidPasalList(array $items): bool
+    {
+        foreach ($items as $item) {
+            if (! self::isValidPasalItem($item)) {
                 return false;
             }
         }
 
-        foreach ($data['ancaman_sanksi'] as $item) {
-            if (! is_array($item)
-                || ! isset($item['pasal'], $item['jenis'], $item['bunyi_sanksi_ringkas'], $item['dokumen'])
-                || ! is_string($item['pasal'])
-                || ! is_string($item['jenis'])
-                || ! is_string($item['bunyi_sanksi_ringkas'])
-                || ! is_string($item['dokumen'])
-                || ! in_array(strtolower(trim($item['jenis'])), self::ALLOWED_SANCTION_TYPES, true)
-            ) {
+        return true;
+    }
+
+    private static function isValidPasalItem(mixed $item): bool
+    {
+        return is_array($item) && self::hasValidStringFields($item, ['pasal', 'dokumen', 'penjelasan_awam', 'alasan_terkait_kronologi']);
+    }
+
+    private static function isValidSanksiList(array $items): bool
+    {
+        foreach ($items as $item) {
+            if (! self::isValidSanksiItem($item)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function isValidSanksiItem(mixed $item): bool
+    {
+        return is_array($item)
+            && self::hasValidStringFields($item, ['pasal', 'jenis', 'bunyi_sanksi_ringkas', 'dokumen'])
+            && in_array(strtolower(trim($item['jenis'])), self::ALLOWED_SANCTION_TYPES, true);
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @param  list<string>  $fields
+     */
+    private static function hasValidStringFields(array $item, array $fields): bool
+    {
+        foreach ($fields as $field) {
+            if (! isset($item[$field]) || ! is_string($item[$field])) {
                 return false;
             }
         }
@@ -268,162 +313,241 @@ class LegalAnalysisService
             'legal_analysis.no_sanction_text',
             'Tidak tercantum dalam potongan pasal yang ditemukan'
         );
-
         $removedCount = 0;
-        $allowedArticleNumbers = [];
+        $allowedArticleNumbers = $this->collectAllowedArticleNumbers($chunks);
+        $seenRujukanKeys = [];
 
+        $validRujukan = $this->filterRujukanItems($rawOutput['rujukan'] ?? [], $chunks, $removedCount, $seenRujukanKeys);
+        $validPasalRelevan = $this->filterPasalItems(
+            $rawOutput['pasal_relevan'] ?? [],
+            $chunks,
+            $allowedArticleNumbers,
+            $removedCount
+        );
+        $validAncamanSanksi = $this->filterSanksiItems(
+            $rawOutput['ancaman_sanksi'] ?? [],
+            $chunks,
+            $allowedArticleNumbers,
+            $noSanctionText,
+            $removedCount
+        );
+        $validRujukan = $this->appendMissingRujukan(
+            $validRujukan,
+            $seenRujukanKeys,
+            array_merge($validPasalRelevan, $validAncamanSanksi),
+            $chunks
+        );
+        $catatan = $this->buildCatatan($rawOutput, $allowedArticleNumbers, $removedCount, $verdictRequested);
+
+        return [
+            'rujukan' => array_values($validRujukan),
+            'pasal_relevan' => array_values($validPasalRelevan),
+            'ancaman_sanksi' => array_values($validAncamanSanksi),
+            'perlu_eskalasi' => $this->resolvePerluEskalasi($rawOutput, $validPasalRelevan),
+            'catatan' => $catatan,
+            'removed_entries_count' => $removedCount,
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $chunks
+     * @return list<string>
+     */
+    private function collectAllowedArticleNumbers(array $chunks): array
+    {
+        $allowed = [];
         foreach ($chunks as $chunk) {
             if (preg_match('/Pasal\s+(\d+[A-Z]?)/iu', (string) ($chunk['article_label'] ?? ''), $m)) {
-                $allowedArticleNumbers[] = mb_strtolower($m[1], 'UTF-8');
+                $allowed[] = mb_strtolower($m[1], 'UTF-8');
             }
         }
 
-        // 1. Validasi Rujukan Dokumen terhadap $chunks
+        return $allowed;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $chunks
+     * @param  array<string, true>  $seenRujukanKeys
+     * @return list<array<string, string>>
+     */
+    private function filterRujukanItems(mixed $rawRujukan, array $chunks, int &$removedCount, array &$seenRujukanKeys): array
+    {
         $validRujukan = [];
-        $seenRujukanKeys = [];
-        foreach (($rawOutput['rujukan'] ?? []) as $rujukanItem) {
-            $matchedChunk = $this->findChunkByDocument((string) ($rujukanItem['dokumen'] ?? ''), (string) ($rujukanItem['nomor_tahun'] ?? ''), $chunks);
+        foreach ($rawRujukan as $rujukanItem) {
+            $matchedChunk = $this->findChunkByDocument(
+                (string) ($rujukanItem['dokumen'] ?? ''),
+                (string) ($rujukanItem['nomor_tahun'] ?? ''),
+                $chunks
+            );
             if ($matchedChunk === null) {
                 $removedCount++;
 
                 continue;
             }
-
-            $docName = (string) $matchedChunk['document_name'];
-            $docNumber = (string) $matchedChunk['document_number'];
-            $docYear = (string) $matchedChunk['document_year'];
-            $nomorTahun = ($docYear !== '' && ! str_contains(mb_strtolower($docNumber, 'UTF-8'), mb_strtolower($docYear, 'UTF-8')))
-                ? trim($docNumber.' Tahun '.$docYear)
-                : $docNumber;
-            $dedupKey = mb_strtolower($docName.'|'.$nomorTahun, 'UTF-8');
-
+            $row = $this->buildRujukanRow($matchedChunk);
+            $dedupKey = $this->buildDedupKey($row['dokumen'], $row['nomor_tahun']);
             if (! isset($seenRujukanKeys[$dedupKey])) {
                 $seenRujukanKeys[$dedupKey] = true;
-                $rujukanRow = [
-                    'dokumen' => $docName,
-                    'nomor_tahun' => $nomorTahun,
-                    'tautan' => (string) $matchedChunk['source_url'],
-                    'status_berlaku' => (string) ($matchedChunk['status_berlaku'] ?? 'berlaku'),
-                ];
-                if (! empty($matchedChunk['source_page_url'])) {
-                    $rujukanRow['tautan_resmi'] = (string) $matchedChunk['source_page_url'];
-                }
-                if (! empty($matchedChunk['diubah_oleh'])) {
-                    $rujukanRow['diubah_oleh'] = (string) $matchedChunk['diubah_oleh'];
-                }
-                $validRujukan[] = $rujukanRow;
+                $validRujukan[] = $row;
             }
         }
 
-        // 2. Validasi Pasal Relevan terhadap $chunks
+        return $validRujukan;
+    }
+
+    /**
+     * @param  array<string, mixed>  $matchedChunk
+     * @return array<string, string>
+     */
+    private function buildRujukanRow(array $matchedChunk): array
+    {
+        $row = [
+            'dokumen' => (string) $matchedChunk['document_name'],
+            'nomor_tahun' => $this->formatDocumentNumberYear($matchedChunk),
+            'tautan' => (string) $matchedChunk['source_url'],
+            'status_berlaku' => (string) ($matchedChunk['status_berlaku'] ?? 'berlaku'),
+        ];
+        if (! empty($matchedChunk['source_page_url'])) {
+            $row['tautan_resmi'] = (string) $matchedChunk['source_page_url'];
+        }
+        if (! empty($matchedChunk['diubah_oleh'])) {
+            $row['diubah_oleh'] = (string) $matchedChunk['diubah_oleh'];
+        }
+
+        return $row;
+    }
+
+    /**
+     * @param  array<string, mixed>  $matchedChunk
+     */
+    private function formatDocumentNumberYear(array $matchedChunk): string
+    {
+        $docNumber = (string) $matchedChunk['document_number'];
+        $docYear = (string) $matchedChunk['document_year'];
+        if ($docYear === '' || str_contains(mb_strtolower($docNumber, 'UTF-8'), mb_strtolower($docYear, 'UTF-8'))) {
+            return $docNumber;
+        }
+
+        return trim($docNumber.' Tahun '.$docYear);
+    }
+
+    private function buildDedupKey(string $documentName, string $number): string
+    {
+        return mb_strtolower($documentName.'|'.$number, 'UTF-8');
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $chunks
+     * @param  list<string>  $allowedArticleNumbers
+     * @return list<array<string, string>>
+     */
+    private function filterPasalItems(mixed $rawPasalRelevan, array $chunks, array $allowedArticleNumbers, int &$removedCount): array
+    {
         $validPasalRelevan = [];
         $seenPasalKeys = [];
-        foreach (($rawOutput['pasal_relevan'] ?? []) as $pasalItem) {
+        foreach ($rawPasalRelevan as $pasalItem) {
             $matchedChunk = $this->findChunkByArticleAndDocument(
                 (string) ($pasalItem['pasal'] ?? ''),
                 (string) ($pasalItem['dokumen'] ?? ''),
                 $chunks
             );
-
             if ($matchedChunk === null) {
                 $removedCount++;
 
                 continue;
             }
-
             $canonicalPasal = (string) $matchedChunk['article_label'];
             $canonicalDoc = (string) $matchedChunk['document_name'];
-            $dedupKey = mb_strtolower($canonicalDoc.'|'.$canonicalPasal, 'UTF-8');
-
+            $dedupKey = $this->buildDedupKey($canonicalDoc, $canonicalPasal);
             if (isset($seenPasalKeys[$dedupKey])) {
                 continue;
             }
             $seenPasalKeys[$dedupKey] = true;
-
-            $penjelasan = $this->scrubUnverifiedArticlesAndVerdicts(
-                (string) ($pasalItem['penjelasan_awam'] ?? ''),
+            $validPasalRelevan[] = $this->buildPasalRow(
+                $pasalItem,
+                $matchedChunk,
                 $allowedArticleNumbers,
                 $removedCount
             );
-            $alasan = $this->scrubUnverifiedArticlesAndVerdicts(
-                (string) ($pasalItem['alasan_terkait_kronologi'] ?? ''),
-                $allowedArticleNumbers,
-                $removedCount
-            );
-
-            // Pastikan frasa "pasal yang dilanggar" diganti menjadi "pasal yang berpotensi terkait"
-            $penjelasan = preg_replace('/\bpasal\s+yang\s+dilanggar\b/iu', 'pasal yang berpotensi terkait', $penjelasan) ?? $penjelasan;
-            $alasan = preg_replace('/\bpasal\s+yang\s+dilanggar\b/iu', 'pasal yang berpotensi terkait', $alasan) ?? $alasan;
-
-            $validPasalRelevan[] = [
-                'pasal' => $canonicalPasal,
-                'dokumen' => $canonicalDoc,
-                'penjelasan_awam' => $penjelasan,
-                'alasan_terkait_kronologi' => $alasan,
-            ];
         }
 
-        // 3. Validasi Ancaman Sanksi terhadap teks chunk terkait
+        return $validPasalRelevan;
+    }
+
+    /**
+     * @param  array<string, mixed>  $pasalItem
+     * @param  array<string, mixed>  $matchedChunk
+     * @param  list<string>  $allowedArticleNumbers
+     * @return array<string, string>
+     */
+    private function buildPasalRow(array $pasalItem, array $matchedChunk, array $allowedArticleNumbers, int &$removedCount): array
+    {
+        $penjelasan = $this->scrubUnverifiedArticlesAndVerdicts(
+            (string) ($pasalItem['penjelasan_awam'] ?? ''),
+            $allowedArticleNumbers,
+            $removedCount
+        );
+        $alasan = $this->scrubUnverifiedArticlesAndVerdicts(
+            (string) ($pasalItem['alasan_terkait_kronologi'] ?? ''),
+            $allowedArticleNumbers,
+            $removedCount
+        );
+        // Pastikan frasa "pasal yang dilanggar" diganti menjadi "pasal yang berpotensi terkait"
+        $penjelasan = $this->replaceViolatedArticlePhrase($penjelasan);
+        $alasan = $this->replaceViolatedArticlePhrase($alasan);
+
+        return [
+            'pasal' => (string) $matchedChunk['article_label'],
+            'dokumen' => (string) $matchedChunk['document_name'],
+            'penjelasan_awam' => $penjelasan,
+            'alasan_terkait_kronologi' => $alasan,
+        ];
+    }
+
+    private function replaceViolatedArticlePhrase(string $text): string
+    {
+        return preg_replace('/\bpasal\s+yang\s+dilanggar\b/iu', 'pasal yang berpotensi terkait', $text) ?? $text;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $chunks
+     * @param  list<string>  $allowedArticleNumbers
+     * @return list<array<string, string>>
+     */
+    private function filterSanksiItems(
+        mixed $rawAncamanSanksi,
+        array $chunks,
+        array $allowedArticleNumbers,
+        string $noSanctionText,
+        int &$removedCount
+    ): array {
         $validAncamanSanksi = [];
         $seenSanksiKeys = [];
-        foreach (($rawOutput['ancaman_sanksi'] ?? []) as $sanksiItem) {
+        foreach ($rawAncamanSanksi as $sanksiItem) {
             $matchedChunk = $this->findChunkByArticleAndDocument(
                 (string) ($sanksiItem['pasal'] ?? ''),
                 (string) ($sanksiItem['dokumen'] ?? ''),
                 $chunks
             );
-
             if ($matchedChunk === null) {
                 $removedCount++;
 
                 continue;
             }
-
             $canonicalPasal = (string) $matchedChunk['article_label'];
             $canonicalDoc = (string) $matchedChunk['document_name'];
-            $dedupKey = mb_strtolower($canonicalDoc.'|'.$canonicalPasal, 'UTF-8');
-
+            $dedupKey = $this->buildDedupKey($canonicalDoc, $canonicalPasal);
             if (isset($seenSanksiKeys[$dedupKey])) {
                 continue;
             }
             $seenSanksiKeys[$dedupKey] = true;
-
-            $chunkContent = (string) ($matchedChunk['content'] ?? '');
-            $storedSanctionText = trim((string) ($matchedChunk['sanksi_teks'] ?? ''));
-            $groundTruthSanction = $storedSanctionText !== ''
-                ? [
-                    'jenis' => strtolower(trim((string) ($matchedChunk['sanksi_jenis'] ?? 'lainnya'))) ?: 'lainnya',
-                    'bunyi_sanksi_ringkas' => $storedSanctionText,
-                ]
-                : MockProvider::extractSanctionFromChunkContent($chunkContent, $noSanctionText);
-            $candidateSanctionText = trim((string) ($sanksiItem['bunyi_sanksi_ringkas'] ?? ''));
-            $candidateJenis = strtolower(trim((string) ($sanksiItem['jenis'] ?? 'lainnya')));
-            if (! in_array($candidateJenis, self::ALLOWED_SANCTION_TYPES, true)) {
-                $candidateJenis = 'lainnya';
-            }
-
-            // Jika di dalam teks chunk tidak ada sanksi eksplisit, wajib gunakan $noSanctionText
-            if ($groundTruthSanction['bunyi_sanksi_ringkas'] === $noSanctionText) {
-                if ($candidateSanctionText !== '' && strcasecmp($candidateSanctionText, $noSanctionText) !== 0) {
-                    $removedCount++;
-                }
-                $verifiedSanctionText = $noSanctionText;
-                $verifiedJenis = 'lainnya';
-            } elseif (
-                $candidateSanctionText === ''
-                || strcasecmp($candidateSanctionText, $noSanctionText) === 0
-                || ! $this->isSanctionGroundedInChunk($candidateSanctionText, $chunkContent)
-            ) {
-                if ($candidateSanctionText !== '' && strcasecmp($candidateSanctionText, $noSanctionText) !== 0) {
-                    $removedCount++;
-                }
-                $verifiedSanctionText = $groundTruthSanction['bunyi_sanksi_ringkas'];
-                $verifiedJenis = $groundTruthSanction['jenis'];
-            } else {
-                $verifiedSanctionText = $this->scrubUnverifiedArticlesAndVerdicts($candidateSanctionText, $allowedArticleNumbers, $removedCount);
-                $verifiedJenis = $candidateJenis === 'lainnya' ? $groundTruthSanction['jenis'] : $candidateJenis;
-            }
-
+            [$verifiedSanctionText, $verifiedJenis] = $this->resolveVerifiedSanction(
+                $matchedChunk,
+                $sanksiItem,
+                $noSanctionText,
+                $allowedArticleNumbers,
+                $removedCount
+            );
             $validAncamanSanksi[] = [
                 'pasal' => $canonicalPasal,
                 'jenis' => $verifiedJenis,
@@ -432,67 +556,143 @@ class LegalAnalysisService
             ];
         }
 
-        // Pastikan rujukan mencakup seluruh dokumen yang muncul di pasal_relevan / ancaman_sanksi
-        foreach (array_merge($validPasalRelevan, $validAncamanSanksi) as $entry) {
-            $matchedChunk = $this->findChunkByDocument($entry['dokumen'], '', $chunks);
-            if ($matchedChunk !== null) {
-                $docName = (string) $matchedChunk['document_name'];
-                $docNumber = (string) $matchedChunk['document_number'];
-                $docYear = (string) $matchedChunk['document_year'];
-                $nomorTahun = ($docYear !== '' && ! str_contains(mb_strtolower($docNumber, 'UTF-8'), mb_strtolower($docYear, 'UTF-8')))
-                    ? trim($docNumber.' Tahun '.$docYear)
-                    : $docNumber;
-                $dedupKey = mb_strtolower($docName.'|'.$nomorTahun, 'UTF-8');
+        return $validAncamanSanksi;
+    }
 
-                if (! isset($seenRujukanKeys[$dedupKey])) {
-                    $seenRujukanKeys[$dedupKey] = true;
-                    $rujukanRow = [
-                        'dokumen' => $docName,
-                        'nomor_tahun' => $nomorTahun,
-                        'tautan' => (string) $matchedChunk['source_url'],
-                        'status_berlaku' => (string) ($matchedChunk['status_berlaku'] ?? 'berlaku'),
-                    ];
-                    if (! empty($matchedChunk['source_page_url'])) {
-                        $rujukanRow['tautan_resmi'] = (string) $matchedChunk['source_page_url'];
-                    }
-                    if (! empty($matchedChunk['diubah_oleh'])) {
-                        $rujukanRow['diubah_oleh'] = (string) $matchedChunk['diubah_oleh'];
-                    }
-                    $validRujukan[] = $rujukanRow;
-                }
+    /**
+     * @param  array<string, mixed>  $matchedChunk
+     * @param  array<string, mixed>  $sanksiItem
+     * @param  list<string>  $allowedArticleNumbers
+     * @return array{0: string, 1: string}
+     */
+    private function resolveVerifiedSanction(
+        array $matchedChunk,
+        array $sanksiItem,
+        string $noSanctionText,
+        array $allowedArticleNumbers,
+        int &$removedCount
+    ): array {
+        $groundTruth = $this->resolveGroundTruthSanction($matchedChunk, $noSanctionText);
+        $candidateSanctionText = trim((string) ($sanksiItem['bunyi_sanksi_ringkas'] ?? ''));
+        $candidateJenis = strtolower(trim((string) ($sanksiItem['jenis'] ?? 'lainnya')));
+        if (! in_array($candidateJenis, self::ALLOWED_SANCTION_TYPES, true)) {
+            $candidateJenis = 'lainnya';
+        }
+
+        // Jika di dalam teks chunk tidak ada sanksi eksplisit, wajib gunakan $noSanctionText
+        if ($groundTruth['bunyi_sanksi_ringkas'] === $noSanctionText) {
+            if ($this->shouldCountRemovedSanction($candidateSanctionText, $noSanctionText)) {
+                $removedCount++;
+            }
+
+            return [$noSanctionText, 'lainnya'];
+        }
+        if ($candidateSanctionText === ''
+            || strcasecmp($candidateSanctionText, $noSanctionText) === 0
+            || ! $this->isSanctionGroundedInChunk($candidateSanctionText, (string) ($matchedChunk['content'] ?? ''))
+        ) {
+            if ($this->shouldCountRemovedSanction($candidateSanctionText, $noSanctionText)) {
+                $removedCount++;
+            }
+
+            return [$groundTruth['bunyi_sanksi_ringkas'], $groundTruth['jenis']];
+        }
+
+        $verifiedSanctionText = $this->scrubUnverifiedArticlesAndVerdicts(
+            $candidateSanctionText,
+            $allowedArticleNumbers,
+            $removedCount
+        );
+
+        return [$verifiedSanctionText, $candidateJenis === 'lainnya' ? $groundTruth['jenis'] : $candidateJenis];
+    }
+
+    /**
+     * @param  array<string, mixed>  $matchedChunk
+     * @return array{jenis: string, bunyi_sanksi_ringkas: string}
+     */
+    private function resolveGroundTruthSanction(array $matchedChunk, string $noSanctionText): array
+    {
+        $storedSanctionText = trim((string) ($matchedChunk['sanksi_teks'] ?? ''));
+        if ($storedSanctionText !== '') {
+            return [
+                'jenis' => strtolower(trim((string) ($matchedChunk['sanksi_jenis'] ?? 'lainnya'))) ?: 'lainnya',
+                'bunyi_sanksi_ringkas' => $storedSanctionText,
+            ];
+        }
+
+        return MockProvider::extractSanctionFromChunkContent(
+            (string) ($matchedChunk['content'] ?? ''),
+            $noSanctionText
+        );
+    }
+
+    private function shouldCountRemovedSanction(string $candidateSanctionText, string $noSanctionText): bool
+    {
+        return $candidateSanctionText !== '' && strcasecmp($candidateSanctionText, $noSanctionText) !== 0;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $validRujukan
+     * @param  array<string, true>  $seenRujukanKeys
+     * @param  list<array<string, string>>  $entries
+     * @param  list<array<string, mixed>>  $chunks
+     * @return list<array<string, mixed>>
+     */
+    private function appendMissingRujukan(array $validRujukan, array &$seenRujukanKeys, array $entries, array $chunks): array
+    {
+        // Pastikan rujukan mencakup seluruh dokumen yang muncul di pasal_relevan / ancaman_sanksi
+        foreach ($entries as $entry) {
+            $matchedChunk = $this->findChunkByDocument($entry['dokumen'], '', $chunks);
+            if ($matchedChunk === null) {
+                continue;
+            }
+            $row = $this->buildRujukanRow($matchedChunk);
+            $dedupKey = $this->buildDedupKey($row['dokumen'], $row['nomor_tahun']);
+            if (! isset($seenRujukanKeys[$dedupKey])) {
+                $seenRujukanKeys[$dedupKey] = true;
+                $validRujukan[] = $row;
             }
         }
 
+        return $validRujukan;
+    }
+
+    /**
+     * @param  array<string, mixed>  $rawOutput
+     * @param  list<string>  $allowedArticleNumbers
+     */
+    private function buildCatatan(array $rawOutput, array $allowedArticleNumbers, int &$removedCount, bool $verdictRequested): string
+    {
         $catatan = $this->scrubUnverifiedArticlesAndVerdicts(
             trim((string) ($rawOutput['catatan'] ?? '')),
             $allowedArticleNumbers,
             $removedCount
         );
-
         if ($verdictRequested) {
             $guardrailNote = (string) config('legal_analysis.verdict_guardrail_note');
             if (! str_contains(mb_strtolower($catatan, 'UTF-8'), 'tidak berwenang memberikan vonis')) {
                 $catatan = trim($guardrailNote.' '.$catatan);
             }
         }
-
         if ($catatan === '') {
-            $catatan = (string) config('legal_analysis.disclaimer');
+            return (string) config('legal_analysis.disclaimer');
         }
 
-        $perluEskalasi = (bool) ($rawOutput['perlu_eskalasi'] ?? true);
+        return $catatan;
+    }
+
+    /**
+     * @param  array<string, mixed>  $rawOutput
+     * @param  list<array<string, mixed>>  $validPasalRelevan
+     */
+    private function resolvePerluEskalasi(array $rawOutput, array $validPasalRelevan): bool
+    {
         if (empty($validPasalRelevan)) {
-            $perluEskalasi = true;
+            return true;
         }
 
-        return [
-            'rujukan' => array_values($validRujukan),
-            'pasal_relevan' => array_values($validPasalRelevan),
-            'ancaman_sanksi' => array_values($validAncamanSanksi),
-            'perlu_eskalasi' => $perluEskalasi,
-            'catatan' => $catatan,
-            'removed_entries_count' => $removedCount,
-        ];
+        return (bool) ($rawOutput['perlu_eskalasi'] ?? true);
     }
 
     public function detectVerdictQuestion(string $chronology): bool
@@ -520,44 +720,71 @@ class LegalAnalysisService
             if (! is_array($chunk)) {
                 continue;
             }
-            $content = (string) ($chunk['content'] ?? $chunk['excerpt'] ?? '');
-            $docName = (string) ($chunk['document_name'] ?? '');
-            $articleLabel = (string) ($chunk['article_label'] ?? '');
-            if ($content === '' || $docName === '' || $articleLabel === '') {
-                continue;
+            $row = $this->normalizeChunkRow($chunk);
+            if ($row !== null) {
+                $normalized[] = $row;
             }
-
-            if (strtolower((string) ($chunk['status_berlaku'] ?? 'berlaku')) === 'dicabut') {
-                continue;
-            }
-
-            $normalized[] = [
-                'chunk_id' => (int) ($chunk['chunk_id'] ?? 0),
-                'document_key' => (string) ($chunk['document_key'] ?? ''),
-                'document_name' => $docName,
-                'document_type' => (string) ($chunk['document_type'] ?? 'Dokumen Rujukan'),
-                'document_number' => (string) ($chunk['document_number'] ?? '-'),
-                'document_year' => (int) ($chunk['document_year'] ?? 0),
-                'article_label' => $articleLabel,
-                'pasal_nomor' => isset($chunk['pasal_nomor']) ? (string) $chunk['pasal_nomor'] : null,
-                'ayat' => isset($chunk['ayat']) ? (string) $chunk['ayat'] : null,
-                'is_ketentuan_pidana' => (bool) ($chunk['is_ketentuan_pidana'] ?? false),
-                'sanksi_jenis' => isset($chunk['sanksi_jenis']) ? (string) $chunk['sanksi_jenis'] : null,
-                'sanksi_teks' => isset($chunk['sanksi_teks']) ? (string) $chunk['sanksi_teks'] : null,
-                'rujuk_pasal' => isset($chunk['rujuk_pasal']) ? (string) $chunk['rujuk_pasal'] : null,
-                'status_berlaku' => (string) ($chunk['status_berlaku'] ?? 'berlaku'),
-                'diubah_oleh' => isset($chunk['diubah_oleh']) ? (string) $chunk['diubah_oleh'] : null,
-                'source_url' => (string) ($chunk['source_url'] ?? ''),
-                'source_page_url' => isset($chunk['source_page_url']) ? (string) $chunk['source_page_url'] : null,
-                'pdf_page' => isset($chunk['pdf_page']) ? (int) $chunk['pdf_page'] : null,
-                'category' => (string) ($chunk['category'] ?? 'JDIH'),
-                'topic' => (string) ($chunk['topic'] ?? 'Umum'),
-                'content' => $content,
-                'score' => (float) ($chunk['score'] ?? 0.0),
-            ];
         }
 
         return $normalized;
+    }
+
+    /**
+     * @param  array<string, mixed>  $chunk
+     * @return array<string, mixed>|null
+     */
+    private function normalizeChunkRow(array $chunk): ?array
+    {
+        $content = (string) ($chunk['content'] ?? $chunk['excerpt'] ?? '');
+        $docName = (string) ($chunk['document_name'] ?? '');
+        $articleLabel = (string) ($chunk['article_label'] ?? '');
+        if ($content === '' || $docName === '' || $articleLabel === '') {
+            return null;
+        }
+        if (strtolower((string) ($chunk['status_berlaku'] ?? 'berlaku')) === 'dicabut') {
+            return null;
+        }
+
+        return [
+            'chunk_id' => (int) ($chunk['chunk_id'] ?? 0),
+            'document_key' => (string) ($chunk['document_key'] ?? ''),
+            'document_name' => $docName,
+            'document_type' => (string) ($chunk['document_type'] ?? 'Dokumen Rujukan'),
+            'document_number' => (string) ($chunk['document_number'] ?? '-'),
+            'document_year' => (int) ($chunk['document_year'] ?? 0),
+            'article_label' => $articleLabel,
+            'pasal_nomor' => $this->optionalString($chunk, 'pasal_nomor'),
+            'ayat' => $this->optionalString($chunk, 'ayat'),
+            'is_ketentuan_pidana' => (bool) ($chunk['is_ketentuan_pidana'] ?? false),
+            'sanksi_jenis' => $this->optionalString($chunk, 'sanksi_jenis'),
+            'sanksi_teks' => $this->optionalString($chunk, 'sanksi_teks'),
+            'rujuk_pasal' => $this->optionalString($chunk, 'rujuk_pasal'),
+            'status_berlaku' => (string) ($chunk['status_berlaku'] ?? 'berlaku'),
+            'diubah_oleh' => $this->optionalString($chunk, 'diubah_oleh'),
+            'source_url' => (string) ($chunk['source_url'] ?? ''),
+            'source_page_url' => $this->optionalString($chunk, 'source_page_url'),
+            'pdf_page' => $this->optionalInt($chunk, 'pdf_page'),
+            'category' => (string) ($chunk['category'] ?? 'JDIH'),
+            'topic' => (string) ($chunk['topic'] ?? 'Umum'),
+            'content' => $content,
+            'score' => (float) ($chunk['score'] ?? 0.0),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $source
+     */
+    private function optionalString(array $source, string $key): ?string
+    {
+        return isset($source[$key]) ? (string) $source[$key] : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $source
+     */
+    private function optionalInt(array $source, string $key): ?int
+    {
+        return isset($source[$key]) ? (int) $source[$key] : null;
     }
 
     /**
@@ -629,6 +856,12 @@ class LegalAnalysisService
             return true;
         }
 
+        return $this->containsAllSanctionNumbers($chunkLower, $candLower)
+            && $this->containsMatchedSanctionKeyword($chunkLower, $candLower);
+    }
+
+    private function containsAllSanctionNumbers(string $chunkLower, string $candLower): bool
+    {
         // Semua angka yang disebut pada sanksi kandidat WAJIB ada persis di dalam teks chunk
         preg_match_all('/\d+(?:[.,]\d+)*/u', $candLower, $candNumbers);
         foreach ($candNumbers[0] as $num) {
@@ -637,16 +870,22 @@ class LegalAnalysisService
             }
         }
 
+        return true;
+    }
+
+    private function containsMatchedSanctionKeyword(string $chunkLower, string $candLower): bool
+    {
         // Minimal kata kunci sanksi utama di kandidat juga harus ada di dalam teks chunk
         $sanctionKeywords = ['pidana', 'penjara', 'denda', 'disiplin', 'sanksi', 'ganti rugi', 'pemberhentian'];
         $matchedKeyword = false;
         foreach ($sanctionKeywords as $kw) {
-            if (str_contains($candLower, $kw)) {
-                if (! str_contains($chunkLower, $kw)) {
-                    return false;
-                }
-                $matchedKeyword = true;
+            if (! str_contains($candLower, $kw)) {
+                continue;
             }
+            if (! str_contains($chunkLower, $kw)) {
+                return false;
+            }
+            $matchedKeyword = true;
         }
 
         return $matchedKeyword;

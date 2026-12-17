@@ -19,21 +19,7 @@ class IngestLegalKnowledge extends Command
     {
         $documentKey = trim((string) $this->option('document'));
         if ($documentKey !== '') {
-            if ($this->option('seed')) {
-                $this->info('Memuat korpus dokumen JDIH inti sebelum pemrosesan dokumen terpilih...');
-                app(LegalKnowledgeSeeder::class)->run();
-            }
-
-            $result = $ingestionService->processDocument($documentKey);
-            if ($result['status'] !== 'indexed') {
-                $this->error($result['message']);
-
-                return self::FAILURE;
-            }
-
-            $this->info($result['message']);
-
-            return self::SUCCESS;
+            return $this->processSingleDocument($ingestionService, $documentKey);
         }
 
         $existingDocs = DB::table('dashboard_records')
@@ -41,8 +27,7 @@ class IngestLegalKnowledge extends Command
             ->count();
 
         if ($this->option('seed') || $existingDocs === 0) {
-            $this->info('Memuat korpus dokumen JDIH inti (tanpa templat karangan) dan SOP layanan ke basis data...');
-            app(LegalKnowledgeSeeder::class)->run();
+            $this->seedCorpus();
         }
 
         $this->info('Menjalankan ekstraksi teks, pemecahan pasal/ayat, penandaan pasal sanksi, dan pembuatan embedding...');
@@ -57,5 +42,30 @@ class IngestLegalKnowledge extends Command
         ));
 
         return self::SUCCESS;
+    }
+
+    private function processSingleDocument(LegalIngestionService $ingestionService, string $documentKey): int
+    {
+        if ($this->option('seed')) {
+            $this->info('Memuat korpus dokumen JDIH inti sebelum pemrosesan dokumen terpilih...');
+            $this->seedCorpus();
+        }
+
+        $result = $ingestionService->processDocument($documentKey);
+        if ($result['status'] !== 'indexed') {
+            $this->error($result['message']);
+
+            return self::FAILURE;
+        }
+
+        $this->info($result['message']);
+
+        return self::SUCCESS;
+    }
+
+    private function seedCorpus(): void
+    {
+        $this->info('Memuat korpus dokumen JDIH inti (tanpa templat karangan) dan SOP layanan ke basis data...');
+        app(LegalKnowledgeSeeder::class)->run();
     }
 }

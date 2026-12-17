@@ -3,6 +3,7 @@
 namespace Tests\Unit;
 
 use App\Services\Quota\LlmErrorRecord;
+use App\Services\Quota\LlmTokenUsage;
 use Error;
 use PHPUnit\Framework\TestCase;
 
@@ -31,9 +32,7 @@ class LlmErrorRecordTest extends TestCase
             errorCode: 'invalid_json',
             sessionUuid: 'sess-123',
             affectsCircuit: false,
-            promptTokens: -15,
-            completionTokens: 42,
-            totalTokens: 0,
+            usage: new LlmTokenUsage(-15, 42, 0),
         );
 
         $this->assertFalse($derivedTotalRecord->affectsCircuit);
@@ -45,9 +44,7 @@ class LlmErrorRecordTest extends TestCase
             source: 'analysis',
             provider: 'deepseek',
             errorCode: 'invalid_json',
-            promptTokens: 30,
-            completionTokens: 20,
-            totalTokens: 99,
+            usage: new LlmTokenUsage(30, 20, 99),
         );
 
         $this->assertSame(99, $explicitTotalRecord->totalTokens);

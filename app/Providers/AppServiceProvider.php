@@ -15,11 +15,24 @@ use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
+    private const SKIP_DB_COMMANDS = [
+        'config:cache',
+        'config:clear',
+        'route:cache',
+        'route:clear',
+        'view:cache',
+        'view:clear',
+        'event:cache',
+        'event:clear',
+        'optimize',
+        'optimize:clear',
+        'package:discover',
+        'key:generate',
+        'vendor:publish',
+    ];
+
     private static bool $bootstrappingSqlite = false;
 
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
         $this->app->bind(AnalysisProvider::class, function ($app) {
@@ -36,9 +49,6 @@ class AppServiceProvider extends ServiceProvider
         });
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
         if (
@@ -53,41 +63,43 @@ class AppServiceProvider extends ServiceProvider
 
     private function configureResilientDatabase(): void
     {
-        if (self::$bootstrappingSqlite || $this->app->environment('testing') || $this->app->runningUnitTests()) {
-            return;
-        }
-
         $consoleCommand = $this->runningConsoleCommand();
-        if (in_array($consoleCommand, [
-            'config:cache',
-            'config:clear',
-            'route:cache',
-            'route:clear',
-            'view:cache',
-            'view:clear',
-            'event:cache',
-            'event:clear',
-            'optimize',
-            'optimize:clear',
-            'package:discover',
-            'key:generate',
-            'vendor:publish',
-        ], true)) {
-            return;
-        }
-
-        $defaultConnection = (string) config('database.default', 'sqlite');
-
-        if (in_array($defaultConnection, ['mysql', 'mariadb'], true)) {
-            if ($this->isMysqlConnectionReachable($defaultConnection)) {
-                return;
-            }
-        } elseif ($defaultConnection !== 'sqlite') {
+        if ($this->shouldBypassResilientDatabase($consoleCommand)) {
             return;
         }
 
         $sqlitePath = $this->resolveWritableSqlitePath();
+        $this->applySqliteConfiguration($sqlitePath);
 
+        if (! $this->isMigrationOrDbCommand($consoleCommand)) {
+            $this->ensureSqliteDatabaseInitialized($sqlitePath);
+        }
+    }
+
+    private function shouldBypassResilientDatabase(?string $consoleCommand): bool
+    {
+        if (self::$bootstrappingSqlite || $this->app->environment('testing') || $this->app->runningUnitTests()) {
+            return true;
+        }
+
+        if (in_array($consoleCommand, self::SKIP_DB_COMMANDS, true)) {
+            return true;
+        }
+
+        return ! $this->shouldUseSqliteFallback((string) config('database.default', 'sqlite'));
+    }
+
+    private function shouldUseSqliteFallback(string $defaultConnection): bool
+    {
+        if (in_array($defaultConnection, ['mysql', 'mariadb'], true)) {
+            return ! $this->isMysqlConnectionReachable($defaultConnection);
+        }
+
+        return $defaultConnection === 'sqlite';
+    }
+
+    private function applySqliteConfiguration(string $sqlitePath): void
+    {
         config([
             'database.default' => 'sqlite',
             'database.connections.sqlite.url' => null,
@@ -104,15 +116,12 @@ class AppServiceProvider extends ServiceProvider
         DB::purge('mariadb');
         DB::purge('sqlite');
         DB::setDefaultConnection('sqlite');
+    }
 
-        if (
-            $consoleCommand !== null &&
-            (str_starts_with($consoleCommand, 'migrate') || str_starts_with($consoleCommand, 'db:'))
-        ) {
-            return;
-        }
-
-        $this->ensureSqliteDatabaseInitialized($sqlitePath);
+    private function isMigrationOrDbCommand(?string $consoleCommand): bool
+    {
+        return $consoleCommand !== null
+            && (str_starts_with($consoleCommand, 'migrate') || str_starts_with($consoleCommand, 'db:'));
     }
 
     private function isMysqlConnectionReachable(string $connection): bool
@@ -120,35 +129,48 @@ class AppServiceProvider extends ServiceProvider
         $host = trim((string) config("database.connections.{$connection}.host", '127.0.0.1'));
         $port = (int) config("database.connections.{$connection}.port", 3306);
         $database = (string) config("database.connections.{$connection}.database", '');
-
-        if ($host === '') {
-            return false;
-        }
-
         $flagFile = sys_get_temp_dir().DIRECTORY_SEPARATOR.'bhima_mysql_down_'.md5("{$host}:{$port}:{$database}").'.flag';
 
-        if (is_file($flagFile) && (time() - (int) @filemtime($flagFile)) < 60) {
+        if ($host === '' || $this->isMysqlDownCached($flagFile)) {
             return false;
         }
 
-        $socket = @fsockopen($host, $port > 0 ? $port : 3306, $errno, $errstr, 0.75);
-        if (! is_resource($socket)) {
-            @file_put_contents($flagFile, (string) time());
-
-            return false;
-        }
-        @fclose($socket);
-
-        try {
-            DB::connection($connection)->getPdo();
+        $reachable = $this->canOpenMysqlSocket($host, $port) && $this->canConnectPdo($connection);
+        if ($reachable) {
             if (is_file($flagFile)) {
                 @unlink($flagFile);
             }
+        } else {
+            @file_put_contents($flagFile, (string) time());
+        }
+
+        return $reachable;
+    }
+
+    private function isMysqlDownCached(string $flagFile): bool
+    {
+        return is_file($flagFile) && (time() - (int) @filemtime($flagFile)) < 60;
+    }
+
+    private function canOpenMysqlSocket(string $host, int $port): bool
+    {
+        $socket = @fsockopen($host, $port > 0 ? $port : 3306, $errno, $errstr, 0.75);
+        if (! is_resource($socket)) {
+            return false;
+        }
+
+        @fclose($socket);
+
+        return true;
+    }
+
+    private function canConnectPdo(string $connection): bool
+    {
+        try {
+            DB::connection($connection)->getPdo();
 
             return true;
         } catch (\Throwable) {
-            @file_put_contents($flagFile, (string) time());
-
             return false;
         }
     }
@@ -156,38 +178,43 @@ class AppServiceProvider extends ServiceProvider
     private function resolveWritableSqlitePath(): string
     {
         $configured = (string) config('database.connections.sqlite.database', '');
-        $candidates = [];
-
-        if (
-            $configured !== '' &&
-            $configured !== ':memory:' &&
-            (str_ends_with($configured, '.sqlite') || str_ends_with($configured, '.db'))
-        ) {
-            $candidates[] = $configured;
-        }
-
+        $candidates = $this->isConfiguredSqliteFile($configured) ? [$configured] : [];
         $candidates[] = database_path('database.sqlite');
         $candidates[] = storage_path('framework/database.sqlite');
         $candidates[] = sys_get_temp_dir().DIRECTORY_SEPARATOR.'bhima_fallback.sqlite';
 
         foreach (array_unique($candidates) as $candidate) {
-            $dir = dirname($candidate);
-            if (is_file($candidate) && is_writable($candidate)) {
+            if ($this->ensureWritableSqliteCandidate($candidate)) {
                 return $candidate;
-            }
-
-            if (is_dir($dir) && is_writable($dir)) {
-                if (! is_file($candidate)) {
-                    @touch($candidate);
-                }
-
-                if (is_file($candidate) && is_writable($candidate)) {
-                    return $candidate;
-                }
             }
         }
 
         return database_path('database.sqlite');
+    }
+
+    private function isConfiguredSqliteFile(string $path): bool
+    {
+        return $path !== ''
+            && $path !== ':memory:'
+            && (str_ends_with($path, '.sqlite') || str_ends_with($path, '.db'));
+    }
+
+    private function ensureWritableSqliteCandidate(string $candidate): bool
+    {
+        if (is_file($candidate) && is_writable($candidate)) {
+            return true;
+        }
+
+        $dir = dirname($candidate);
+        if (! is_dir($dir) || ! is_writable($dir)) {
+            return false;
+        }
+
+        if (! is_file($candidate)) {
+            @touch($candidate);
+        }
+
+        return is_file($candidate) && is_writable($candidate);
     }
 
     private function ensureSqliteDatabaseInitialized(string $sqlitePath): void
@@ -195,16 +222,11 @@ class AppServiceProvider extends ServiceProvider
         $hash = md5($sqlitePath);
         $markerFile = sys_get_temp_dir().DIRECTORY_SEPARATOR."bhima_sqlite_{$hash}.initialized";
 
-        if (is_file($markerFile) && is_file($sqlitePath) && (int) @filesize($sqlitePath) > 32768) {
+        if ($this->isSqliteInitialized($sqlitePath, $markerFile)) {
             return;
         }
 
-        $lockFile = sys_get_temp_dir().DIRECTORY_SEPARATOR."bhima_sqlite_{$hash}.lock";
-        $lockHandle = @fopen($lockFile, 'c');
-        if (is_resource($lockHandle)) {
-            @flock($lockHandle, LOCK_EX);
-        }
-
+        $lockHandle = $this->acquireSqliteLock($hash);
         self::$bootstrappingSqlite = true;
 
         try {
@@ -212,41 +234,78 @@ class AppServiceProvider extends ServiceProvider
                 @touch($sqlitePath);
             }
 
-            $schema = Schema::connection('sqlite');
-            $hasTables = $schema->hasTable('sessions')
-                && $schema->hasTable('dashboard_records')
-                && $schema->hasTable('knowledge_chunks')
-                && $schema->hasTable('llm_daily_usages');
-
-            if (! $hasTables) {
-                $migrator = $this->app->make('migrator');
-                $migrator->usingConnection('sqlite', function () use ($migrator) {
-                    if (! $migrator->repositoryExists()) {
-                        $migrator->getRepository()->createRepository();
-                    }
-
-                    $migrator->run([database_path('migrations')]);
-                });
-            }
-
-            $recordCount = DB::connection('sqlite')->table('dashboard_records')->count();
-            $userCount = DB::connection('sqlite')->table('users')->count();
-
-            if ($recordCount === 0 || $userCount === 0) {
-                $seeder = $this->app->make(DatabaseSeeder::class);
-                $seeder->setContainer($this->app);
-                $seeder->run();
-            }
-
+            $this->migrateSqliteIfNeeded();
+            $this->seedSqliteIfEmpty();
             @file_put_contents($markerFile, (string) time());
         } catch (\Throwable $e) {
             report($e);
         } finally {
             self::$bootstrappingSqlite = false;
-            if (is_resource($lockHandle)) {
-                @flock($lockHandle, LOCK_UN);
-                @fclose($lockHandle);
+            $this->releaseSqliteLock($lockHandle);
+        }
+    }
+
+    private function isSqliteInitialized(string $sqlitePath, string $markerFile): bool
+    {
+        return is_file($markerFile) && is_file($sqlitePath) && (int) @filesize($sqlitePath) > 32768;
+    }
+
+    /**
+     * @return resource|false
+     */
+    private function acquireSqliteLock(string $hash)
+    {
+        $lockFile = sys_get_temp_dir().DIRECTORY_SEPARATOR."bhima_sqlite_{$hash}.lock";
+        $lockHandle = @fopen($lockFile, 'c');
+        if (is_resource($lockHandle)) {
+            @flock($lockHandle, LOCK_EX);
+        }
+
+        return $lockHandle;
+    }
+
+    /**
+     * @param  resource|false  $lockHandle
+     */
+    private function releaseSqliteLock($lockHandle): void
+    {
+        if (is_resource($lockHandle)) {
+            @flock($lockHandle, LOCK_UN);
+            @fclose($lockHandle);
+        }
+    }
+
+    private function migrateSqliteIfNeeded(): void
+    {
+        $schema = Schema::connection('sqlite');
+        $hasTables = $schema->hasTable('sessions')
+            && $schema->hasTable('dashboard_records')
+            && $schema->hasTable('knowledge_chunks')
+            && $schema->hasTable('llm_daily_usages');
+
+        if ($hasTables) {
+            return;
+        }
+
+        $migrator = $this->app->make('migrator');
+        $migrator->usingConnection('sqlite', function () use ($migrator) {
+            if (! $migrator->repositoryExists()) {
+                $migrator->getRepository()->createRepository();
             }
+
+            $migrator->run([database_path('migrations')]);
+        });
+    }
+
+    private function seedSqliteIfEmpty(): void
+    {
+        $recordCount = DB::connection('sqlite')->table('dashboard_records')->count();
+        $userCount = DB::connection('sqlite')->table('users')->count();
+
+        if ($recordCount === 0 || $userCount === 0) {
+            $seeder = $this->app->make(DatabaseSeeder::class);
+            $seeder->setContainer($this->app);
+            $seeder->run();
         }
     }
 

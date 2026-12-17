@@ -283,7 +283,7 @@
     .btn-glass-dark {
         min-height: 48px;
         border-radius: 9999px;
-        background: rgba(255, 255, 255, 0.16);
+        background: #2B4894;
         border: 1px solid rgba(255, 255, 255, 0.44);
         border-top-color: rgba(255, 255, 255, 0.72);
         color: #FFFFFF;
@@ -298,7 +298,7 @@
     }
 
     .btn-glass-dark:hover:not(:disabled) {
-        background: rgba(255, 255, 255, 0.26);
+        background: #3A57A5;
         border-color: rgba(255, 255, 255, 0.72);
     }
 
@@ -1225,7 +1225,7 @@ dialog::backdrop {
     display: grid;
     place-items: center;
     border: 1px solid rgba(255, 255, 255, 0.32);
-    background: rgba(255, 255, 255, 0.14);
+    background: #2B4894;
     border-radius: 16px;
     font-size: 22px;
     color: #F2D8B3;
@@ -1250,7 +1250,7 @@ dialog::backdrop {
     display: inline-flex;
     align-items: center;
     border: 1px solid rgba(255, 255, 255, 0.44);
-    background: rgba(255, 255, 255, 0.16);
+    background: #2B4894;
     color: #FFFFFF;
     font-size: 13px;
     font-weight: 700;
@@ -1261,7 +1261,7 @@ dialog::backdrop {
 }
 
 .welcome-banner a:hover {
-    background: rgba(255, 255, 255, 0.28);
+    background: #3A57A5;
 }
 
 .welcome-banner a:focus-visible {

@@ -164,15 +164,26 @@ class EmbeddingService
     public function embedLocal(string $text): array
     {
         $dims = max(64, (int) config('rag.embedding.dimensions', 128));
-        $vector = array_fill(0, $dims, 0.0);
-
         $tokens = $this->tokenize($text);
         if (empty($tokens)) {
-            return $vector;
+            return array_fill(0, $dims, 0.0);
         }
 
         $tokenFreq = array_count_values($tokens);
         $clusterCount = count(self::CONCEPT_CLUSTERS);
+        $vector = $this->projectConceptClusters($tokenFreq, $dims, $clusterCount);
+        $this->projectHashedTokens($vector, $tokens, $tokenFreq, $dims, $clusterCount);
+
+        return $this->normalize($vector);
+    }
+
+    /**
+     * @param  array<string, int>  $tokenFreq
+     * @return list<float>
+     */
+    private function projectConceptClusters(array $tokenFreq, int $dims, int $clusterCount): array
+    {
+        $vector = array_fill(0, $dims, 0.0);
 
         // 1. Proyeksi ke dimensi klaster konsep hukum (0 .. $clusterCount - 1)
         foreach (self::CONCEPT_CLUSTERS as $clusterIdx => $clusterWords) {
@@ -191,9 +202,18 @@ class EmbeddingService
             $vector[$clusterIdx] = $score;
         }
 
+        return $vector;
+    }
+
+    /**
+     * @param  list<float>  $vector
+     * @param  list<string>  $tokens
+     * @param  array<string, int>  $tokenFreq
+     */
+    private function projectHashedTokens(array &$vector, array $tokens, array $tokenFreq, int $dims, int $clusterCount): void
+    {
         // 2. Proyeksi unigram & bigram dengan signed feature hashing pada dimensi sisanya
         $hashSpace = $dims - $clusterCount;
-        $uniqueTokens = array_keys($tokenFreq);
 
         foreach ($tokenFreq as $token => $count) {
             $weight = 1.0 + log($count);
@@ -211,8 +231,6 @@ class EmbeddingService
             $sign = (($hash >> 16) & 1) === 0 ? 1.0 : -1.0;
             $vector[$bucket] += $sign * 0.85;
         }
-
-        return $this->normalize($vector);
     }
 
     /**
@@ -317,6 +335,11 @@ class EmbeddingService
             return $word;
         }
 
+        return $this->stripStemSuffixes($word);
+    }
+
+    private function stripStemSuffixes(string $word): string
+    {
         // Hapus kata ganti milik -nya di akhir tanpa memotong kata dasar berakhiran -ku/-mu (seperti pelaku, berlaku, mengaku)
         if (mb_strlen($word) > 5) {
             $word = preg_replace('/(nya)$/u', '', $word) ?? $word;
@@ -325,24 +348,23 @@ class EmbeddingService
             }
         }
 
-        // Hapus partikel penegas di akhir hanya untuk kata panjang yang bukan kata dasar terlindung (mencegah masalah -> masa, salah -> sa, sekolah -> seko)
-        if (mb_strlen($word) > 6 && ! in_array($word, self::PROTECTED_ROOTS, true)) {
-            $word = preg_replace('/(lah|kah|tah|pun)$/u', '', $word) ?? $word;
-            if (in_array($word, self::PROTECTED_ROOTS, true)) {
-                return $word;
+        // Hapus partikel penegas & akhiran derivasional hanya untuk kata panjang yang bukan kata dasar terlindung
+        $steps = [
+            [6, '/(lah|kah|tah|pun)$/u'],
+            [7, '/(kan|an)$/u'],
+        ];
+        foreach ($steps as [$minLength, $pattern]) {
+            if (mb_strlen($word) <= $minLength) {
+                continue;
             }
-        }
-
-        // Hapus akhiran derivasional umum hanya bila bukan kata dasar terlindung (mencegah majikan -> maji, kontrakan -> kontra)
-        if (mb_strlen($word) > 7 && ! in_array($word, self::PROTECTED_ROOTS, true)) {
-            $word = preg_replace('/(kan|an)$/u', '', $word) ?? $word;
+            $word = preg_replace($pattern, '', $word) ?? $word;
             if (in_array($word, self::PROTECTED_ROOTS, true)) {
                 return $word;
             }
         }
 
         // Hapus awalan pasif/intransitif umum tanpa memotong kata dasar terlindung
-        if (mb_strlen($word) > 7 && ! in_array($word, self::PROTECTED_ROOTS, true)) {
+        if (mb_strlen($word) > 7) {
             $word = preg_replace('/^(ber|ter)/u', '', $word) ?? $word;
         }
 
