@@ -90,13 +90,13 @@
 
                 <!-- Flash Success Message -->
                 @if (session('completeness_submitted'))
-                    <div role="status" class="rounded-[20px] bg-[#DCFCE7] border border-[#BBF7D0] text-[#166534] p-4 min-[641px]:p-5 flex items-start gap-3">
+                    <output class="rounded-[20px] bg-[#DCFCE7] border border-[#BBF7D0] text-[#166534] p-4 min-[641px]:p-5 flex items-start gap-3">
                         <span class="material-symbols-outlined text-[22px] shrink-0 mt-0.5" aria-hidden="true">check_circle</span>
                         <div class="space-y-1 text-xs min-[641px]:text-sm">
                             <strong class="font-bold block">Kelengkapan Berkas Diterima</strong>
                             <p>{{ session('completeness_submitted') }}</p>
                         </div>
-                    </div>
+                    </output>
                 @endif
 
                 <!-- Server Validation Errors -->
@@ -448,9 +448,9 @@
 
                         <!-- Bottom Service Evaluation Banner -->
                         @if (session('eval_message'))
-                            <div role="status" class="rounded-2xl border px-5 py-4 text-sm font-medium {{ session('eval_ok') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800' }}">
+                            <output class="block rounded-2xl border px-5 py-4 text-sm font-medium {{ session('eval_ok') ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-800' }}">
                                 {{ session('eval_message') }}
-                            </div>
+                            </output>
                         @endif
 
                         <section class="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm md:p-8" aria-labelledby="eval-title">
@@ -501,12 +501,12 @@
                                     <div>
                                         <label for="masukan" class="mb-2 block text-sm font-semibold text-slate-700">Masukan <span class="font-normal text-slate-500">(opsional)</span></label>
                                         <textarea id="masukan" name="masukan" rows="4" maxlength="1000"
-                                            class="w-full rounded-2xl border border-slate-300 bg-white p-4 text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                                            class="w-full rounded-2xl border border-slate-300 bg-white p-4 text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 focus-visible:outline-2 focus-visible:outline-blue-600"
                                             placeholder="Ceritakan pengalaman Anda atau saran perbaikan layanan...">{{ old('masukan') }}</textarea>
-                                        <p class="mt-1 text-right text-xs text-slate-400"><span id="evalCount">0</span> / 1000</p>
+                                        <p class="mt-1 text-right text-xs text-slate-600"><span id="evalCount">0</span> / 1000</p>
                                     </div>
 
-                                    <button type="submit" class="inline-flex items-center rounded-full bg-blue-600 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-300">
+                                    <button type="submit" class="inline-flex items-center rounded-full bg-blue-600 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:ring-2 focus:ring-blue-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
                                         Kirim Evaluasi
                                     </button>
                                 </form>

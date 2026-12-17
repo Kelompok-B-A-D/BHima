@@ -297,7 +297,7 @@
                                             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">manage_search</span>
                                         </button>
                                     </div>
-                                    <div id="ticketStatusMsg" role="status" aria-live="polite" class="text-xs min-h-[1.25rem] text-[#4A5366]"></div>
+                                    <output id="ticketStatusMsg" aria-live="polite" class="block text-xs min-h-[1.25rem] text-[#4A5366]"></output>
                                 </form>
                             </div>
                         </div>

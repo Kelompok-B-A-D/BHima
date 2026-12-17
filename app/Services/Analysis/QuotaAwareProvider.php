@@ -6,6 +6,7 @@ use App\Contracts\AnalysisProvider;
 use App\Exceptions\AnalysisProviderException;
 use App\Services\LlmQuotaService;
 use App\Services\Quota\LlmErrorRecord;
+use App\Services\Quota\LlmTokenUsage;
 
 class QuotaAwareProvider implements AnalysisProvider
 {
@@ -74,9 +75,7 @@ class QuotaAwareProvider implements AnalysisProvider
                     provider: $this->inner->name(),
                     errorCode: $e->errorCode,
                     sessionUuid: $sessionUuid,
-                    promptTokens: $e->promptTokens,
-                    completionTokens: $e->completionTokens,
-                    totalTokens: $e->totalTokens,
+                    usage: new LlmTokenUsage($e->promptTokens, $e->completionTokens, $e->totalTokens),
                 ));
             }
 
@@ -90,24 +89,23 @@ class QuotaAwareProvider implements AnalysisProvider
             return $this->sessionUuid;
         }
 
+        $resolved = null;
+
         try {
             if (app()->bound('request')) {
                 $req = request();
                 $header = trim((string) $req->header('X-Consultation-Session', ''));
                 if ($header !== '') {
-                    return $header;
-                }
-                if ($req->hasSession()) {
+                    $resolved = $header;
+                } elseif ($req->hasSession()) {
                     $stored = trim((string) $req->session()->get('bhima_consultation_session_uuid', ''));
-                    if ($stored !== '') {
-                        return $stored;
-                    }
+                    $resolved = $stored !== '' ? $stored : null;
                 }
             }
         } catch (\Throwable) {
             // Abaikan ketika dijalankan di luar siklus request HTTP
         }
 
-        return null;
+        return $resolved;
     }
 }

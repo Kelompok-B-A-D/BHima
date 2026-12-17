@@ -20,14 +20,11 @@ final readonly class LlmErrorRecord
         public string $errorCode,
         public ?string $sessionUuid = null,
         public bool $affectsCircuit = true,
-        int $promptTokens = 0,
-        int $completionTokens = 0,
-        int $totalTokens = 0,
+        ?LlmTokenUsage $usage = null,
     ) {
-        $this->promptTokens = max(0, $promptTokens);
-        $this->completionTokens = max(0, $completionTokens);
-        $this->totalTokens = $totalTokens > 0
-            ? $totalTokens
-            : ($this->promptTokens + $this->completionTokens);
+        $resolvedUsage = $usage ?? new LlmTokenUsage;
+        $this->promptTokens = $resolvedUsage->promptTokens;
+        $this->completionTokens = $resolvedUsage->completionTokens;
+        $this->totalTokens = $resolvedUsage->totalTokens;
     }
 }

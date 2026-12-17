@@ -11,6 +11,7 @@ use App\Services\LegalIngestionService;
 use App\Services\LegalRetrievalService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -129,44 +130,51 @@ class ConsultationController extends Controller
     public function trackTicketQuick(Request $request, ComplaintService $complaintService): JsonResponse
     {
         $ticket = strtoupper(trim((string) $request->query('tiket', '')));
+        $status = 200;
+        $payload = [];
 
         if ($ticket === '' || ! preg_match('/^BHM-(\d{4}-\d{3,}|[A-Z0-9]{6,12})$/', $ticket)) {
-            return response()->json([
+            $status = 422;
+            $payload = [
                 'found' => false,
                 'message' => 'Format nomor tiket belum sesuai (contoh: BHM-2026-0001).',
-            ], 422);
-        }
-
-        try {
-            $result = $complaintService->trackByTicket($ticket);
-            if (! $result) {
-                return response()->json([
-                    'found' => false,
+            ];
+        } else {
+            try {
+                $result = $complaintService->trackByTicket($ticket);
+                if (! $result) {
+                    $status = 404;
+                    $payload = [
+                        'found' => false,
+                        'ticket' => $ticket,
+                        'message' => "Tiket {$ticket} tidak ditemukan di basis data pengaduan.",
+                    ];
+                } else {
+                    $payload = [
+                        'found' => true,
+                        'ticket' => $result['ticket'],
+                        'status' => $result['status'],
+                        'category' => $result['category'] ?? 'Pengaduan Masyarakat',
+                        'date' => $result['date'] ?? '-',
+                        'agency' => $result['agency'] ?? 'Tim Verifikator BHIMA',
+                        'detail_url' => route('complaint.track', ['tiket' => $result['ticket']]),
+                    ];
+                }
+            } catch (\Throwable $e) {
+                Log::error('Gagal melacak tiket dari Beranda.', [
                     'ticket' => $ticket,
-                    'message' => "Tiket {$ticket} tidak ditemukan di basis data pengaduan.",
-                ], 404);
+                    'error' => $e->getMessage(),
+                ]);
+
+                $status = 503;
+                $payload = [
+                    'found' => false,
+                    'message' => 'Layanan pelacakan tiket sedang mengalami kendala. Silakan buka halaman Lacak Tiket.',
+                ];
             }
-
-            return response()->json([
-                'found' => true,
-                'ticket' => $result['ticket'],
-                'status' => $result['status'],
-                'category' => $result['category'] ?? 'Pengaduan Masyarakat',
-                'date' => $result['date'] ?? '-',
-                'agency' => $result['agency'] ?? 'Tim Verifikator BHIMA',
-                'detail_url' => route('complaint.track', ['tiket' => $result['ticket']]),
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('Gagal melacak tiket dari Beranda.', [
-                'ticket' => $ticket,
-                'error' => $e->getMessage(),
-            ]);
-
-            return response()->json([
-                'found' => false,
-                'message' => 'Layanan pelacakan tiket sedang mengalami kendala. Silakan buka halaman Lacak Tiket.',
-            ], 503);
         }
+
+        return response()->json($payload, $status);
     }
 
     /**
@@ -195,29 +203,7 @@ class ConsultationController extends Controller
                 ->where('session_uuid', $sessionUuid)
                 ->first();
 
-            $messages = [];
-            if ($sessionRecord) {
-                $rows = DB::table('consultation_messages')
-                    ->where('consultation_session_id', $sessionRecord->id)
-                    ->orderBy('id')
-                    ->limit(100)
-                    ->get();
-
-                foreach ($rows as $row) {
-                    $messages[] = [
-                        'id' => (int) $row->id,
-                        'sender' => (string) $row->sender,
-                        'content' => (string) $row->content,
-                        'rewritten_query' => $row->rewritten_query,
-                        'citations' => json_decode((string) ($row->citations ?? '[]'), true) ?: [],
-                        'retrieval_meta' => json_decode((string) ($row->retrieval_meta ?? '{}'), true) ?: [],
-                        'legal_analysis' => isset($row->legal_analysis) && $row->legal_analysis
-                            ? (json_decode((string) $row->legal_analysis, true) ?: null)
-                            : null,
-                        'created_at' => $row->created_at,
-                    ];
-                }
-            }
+            $messages = $sessionRecord ? $this->loadSessionMessages((int) $sessionRecord->id) : [];
 
             return response()->json([
                 'session_id' => $sessionUuid,
@@ -236,150 +222,94 @@ class ConsultationController extends Controller
     }
 
     /**
+     * @return list<array<string, mixed>>
+     */
+    private function loadSessionMessages(int $sessionId): array
+    {
+        $rows = DB::table('consultation_messages')
+            ->where('consultation_session_id', $sessionId)
+            ->orderBy('id')
+            ->limit(100)
+            ->get();
+
+        return $rows->map(fn ($row) => $this->formatHistoryRow($row))->all();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatHistoryRow(object $row): array
+    {
+        $legalAnalysis = null;
+        if (! empty($row->legal_analysis)) {
+            $legalAnalysis = json_decode((string) $row->legal_analysis, true) ?: null;
+        }
+
+        return [
+            'id' => (int) $row->id,
+            'sender' => (string) $row->sender,
+            'content' => (string) $row->content,
+            'rewritten_query' => $row->rewritten_query,
+            'citations' => json_decode((string) ($row->citations ?? '[]'), true) ?: [],
+            'retrieval_meta' => json_decode((string) ($row->retrieval_meta ?? '{}'), true) ?: [],
+            'legal_analysis' => $legalAnalysis,
+            'created_at' => $row->created_at,
+        ];
+    }
+
+    /**
      * Terima kronologi permasalahan hukum warga, lakukan retrieval terhadap indeks JDIH & SOP,
      * dan kembalikan jawaban asisten beserta sitasi terverifikasi.
      */
     public function send(Request $request): JsonResponse
     {
         $sessionUuid = $this->resolveSessionUuid($request);
-        $rateKey = 'bhima-consult:'.sha1($sessionUuid.'|'.($request->ip() ?? 'unknown'));
-        $maxAttempts = max(1, (int) config('rag.security.rate_limit_per_minute', 15));
-
-        if (RateLimiter::tooManyAttempts($rateKey, $maxAttempts)) {
-            $retryAfter = RateLimiter::availableIn($rateKey);
-
-            return response()->json([
-                'message' => "Terlalu banyak pengiriman kronologi dalam waktu singkat. Silakan tunggu {$retryAfter} detik sebelum mengirim pesan kembali.",
-            ], 429);
+        $rateLimited = $this->enforceRateLimit(
+            $request,
+            $sessionUuid,
+            'bhima-consult:',
+            'rag.security.rate_limit_per_minute',
+            'Terlalu banyak pengiriman kronologi dalam waktu singkat. Silakan tunggu %d detik sebelum mengirim pesan kembali.'
+        );
+        if ($rateLimited !== null) {
+            return $rateLimited;
         }
 
-        RateLimiter::hit($rateKey, 60);
-
-        $minLen = (int) config('rag.security.min_chronology_length', 10);
-        $maxLen = (int) config('rag.security.max_chronology_length', 4000);
-
-        $validated = $request->validate([
-            'chronology' => [
-                'required',
-                'string',
-                "min:{$minLen}",
-                "max:{$maxLen}",
-            ],
-            'top_k' => ['nullable', 'integer', 'min:1', 'max:10'],
-        ], [
-            'chronology.required' => 'Mohon tuliskan kronologi permasalahan hukum Anda terlebih dahulu.',
-            'chronology.min' => "Kronologi terlalu singkat (minimal {$minLen} karakter) agar kami dapat mencocokkan pasal yang tepat.",
-            'chronology.max' => "Kronologi melebihi batas maksimal {$maxLen} karakter. Mohon ringkas pokok permasalahan Anda.",
-        ]);
-
-        $sanitized = $this->assistantService->sanitizeChronology((string) $validated['chronology']);
-        if (mb_strlen($sanitized) < $minLen) {
-            throw ValidationException::withMessages([
-                'chronology' => "Kronologi bersih minimal {$minLen} karakter setelah penghapusan tag yang tidak valid.",
-            ]);
-        }
-
-        // Samarkan data pribadi sensitif (seperti 16 digit NIK/KK) sebelum disimpan ke riwayat sesi
-        $privacySafeChronology = $this->redactPersonalIdentifiers($sanitized);
+        $input = $this->prepareSendInput($request);
 
         try {
-            // Jika dokumen sudah ada di dashboard_records namun belum diindeks ke knowledge_chunks, indeks otomatis
-            if (DB::table('knowledge_chunks')->count() === 0 && DB::table('dashboard_records')->whereIn('collection', ['documents', 'contents'])->count() > 0) {
-                $this->ingestionService->ingestAll();
-            }
-
-            $topK = isset($validated['top_k']) ? (int) $validated['top_k'] : null;
-            $result = $this->assistantService->answerChronology($privacySafeChronology, $topK, null, $sessionUuid);
-            $legalAnalysis = $this->analysisService->analyze($privacySafeChronology, $result['citations'], null, $sessionUuid);
+            $this->ensureKnowledgeIndexed();
+            $result = $this->assistantService->answerChronology($input['chronology'], $input['top_k'], null, $sessionUuid);
+            $legalAnalysis = $this->analysisService->analyze($input['chronology'], $result['citations'], null, $sessionUuid);
 
             $analysisMeta = is_array($legalAnalysis['meta'] ?? null) ? $legalAnalysis['meta'] : [];
             $retrievalMeta = is_array($result['retrieval_meta'] ?? null) ? $result['retrieval_meta'] : [];
-            $isFallback = ($analysisMeta['mode'] ?? null) === 'fallback'
-                || ($retrievalMeta['mode'] ?? null) === 'fallback';
-            $fallbackReason = $analysisMeta['fallback_reason']
-                ?? $retrievalMeta['fallback_reason']
-                ?? null;
-
-            $responseMeta = [
-                'mode' => $isFallback ? 'fallback' : 'ai',
-                'fallback_reason' => $isFallback ? $fallbackReason : null,
-                'provider' => $isFallback
-                    ? 'catalog_fallback'
-                    : (string) ($analysisMeta['provider'] ?? $retrievalMeta['provider'] ?? 'local_grounded'),
-            ];
+            $responseMeta = $this->buildResponseMeta($analysisMeta, $retrievalMeta);
 
             $now = now();
-            $userMsgId = 0;
-            $assistantMsgId = 0;
             $hasAnalysisColumn = Schema::hasColumn('consultation_messages', 'legal_analysis');
-
-            DB::transaction(function () use ($sessionUuid, $request, $privacySafeChronology, $result, $legalAnalysis, $hasAnalysisColumn, $now, &$userMsgId, &$assistantMsgId) {
-                $sessionRecord = DB::table('consultation_sessions')
-                    ->where('session_uuid', $sessionUuid)
-                    ->first();
-
-                $title = mb_substr($privacySafeChronology, 0, 120);
-                $fingerprint = hash('sha256', (string) $request->session()->getId());
-
-                if (! $sessionRecord) {
-                    $sessionId = DB::table('consultation_sessions')->insertGetId([
-                        'session_uuid' => $sessionUuid,
-                        'session_fingerprint' => $fingerprint,
-                        'title' => $title,
-                        'last_active_at' => $now,
-                        'created_at' => $now,
-                        'updated_at' => $now,
-                    ]);
-                } else {
-                    $sessionId = (int) $sessionRecord->id;
-                    DB::table('consultation_sessions')
-                        ->where('id', $sessionId)
-                        ->update([
-                            'last_active_at' => $now,
-                            'updated_at' => $now,
-                        ]);
-                }
-
-                $userMsgId = (int) DB::table('consultation_messages')->insertGetId([
-                    'consultation_session_id' => $sessionId,
-                    'sender' => 'user',
-                    'content' => $privacySafeChronology,
-                    'rewritten_query' => null,
-                    'citations' => null,
-                    'retrieval_meta' => null,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-
-                $assistantInsert = [
-                    'consultation_session_id' => $sessionId,
-                    'sender' => 'assistant',
-                    'content' => $result['answer'],
-                    'rewritten_query' => $result['rewritten_query'],
-                    'citations' => json_encode($result['citations'], JSON_UNESCAPED_UNICODE),
-                    'retrieval_meta' => json_encode($result['retrieval_meta'], JSON_UNESCAPED_UNICODE),
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ];
-                if ($hasAnalysisColumn) {
-                    $assistantInsert['legal_analysis'] = json_encode($legalAnalysis, JSON_UNESCAPED_UNICODE);
-                }
-
-                $assistantMsgId = (int) DB::table('consultation_messages')->insertGetId($assistantInsert);
-            });
+            $ids = $this->persistConsultationTurn([
+                'session_uuid' => $sessionUuid,
+                'fingerprint' => hash('sha256', (string) $request->session()->getId()),
+                'chronology' => $input['chronology'],
+                'result' => $result,
+                'legal_analysis' => $legalAnalysis,
+                'has_analysis_column' => $hasAnalysisColumn,
+                'now' => $now,
+            ]);
 
             return response()->json([
                 'session_id' => $sessionUuid,
                 'status' => $result['status'],
                 'meta' => $responseMeta,
                 'user_message' => [
-                    'id' => $userMsgId,
+                    'id' => $ids['user_id'],
                     'sender' => 'user',
-                    'content' => $privacySafeChronology,
+                    'content' => $input['chronology'],
                     'created_at' => $now->toIso8601String(),
                 ],
                 'assistant_message' => [
-                    'id' => $assistantMsgId,
+                    'id' => $ids['assistant_id'],
                     'sender' => 'assistant',
                     'content' => $result['answer'],
                     'rewritten_query' => $result['rewritten_query'],
@@ -402,24 +332,178 @@ class ConsultationController extends Controller
     }
 
     /**
+     * @return array{chronology: string, top_k: ?int}
+     */
+    private function prepareSendInput(Request $request): array
+    {
+        $minLen = (int) config('rag.security.min_chronology_length', 10);
+        $maxLen = (int) config('rag.security.max_chronology_length', 4000);
+
+        $validated = $request->validate([
+            'chronology' => ['required', 'string', "min:{$minLen}", "max:{$maxLen}"],
+            'top_k' => ['nullable', 'integer', 'min:1', 'max:10'],
+        ], [
+            'chronology.required' => 'Mohon tuliskan kronologi permasalahan hukum Anda terlebih dahulu.',
+            'chronology.min' => "Kronologi terlalu singkat (minimal {$minLen} karakter) agar kami dapat mencocokkan pasal yang tepat.",
+            'chronology.max' => "Kronologi melebihi batas maksimal {$maxLen} karakter. Mohon ringkas pokok permasalahan Anda.",
+        ]);
+
+        $sanitized = $this->assistantService->sanitizeChronology((string) $validated['chronology']);
+        if (mb_strlen($sanitized) < $minLen) {
+            throw ValidationException::withMessages([
+                'chronology' => "Kronologi bersih minimal {$minLen} karakter setelah penghapusan tag yang tidak valid.",
+            ]);
+        }
+
+        return [
+            'chronology' => $this->redactPersonalIdentifiers($sanitized),
+            'top_k' => isset($validated['top_k']) ? (int) $validated['top_k'] : null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $analysisMeta
+     * @param  array<string, mixed>  $retrievalMeta
+     * @return array{mode: string, fallback_reason: ?string, provider: string}
+     */
+    private function buildResponseMeta(array $analysisMeta, array $retrievalMeta): array
+    {
+        $isFallback = ($analysisMeta['mode'] ?? null) === 'fallback'
+            || ($retrievalMeta['mode'] ?? null) === 'fallback';
+        $fallbackReason = $analysisMeta['fallback_reason']
+            ?? $retrievalMeta['fallback_reason']
+            ?? null;
+
+        return [
+            'mode' => $isFallback ? 'fallback' : 'ai',
+            'fallback_reason' => $isFallback ? $fallbackReason : null,
+            'provider' => $isFallback
+                ? 'catalog_fallback'
+                : (string) ($analysisMeta['provider'] ?? $retrievalMeta['provider'] ?? 'local_grounded'),
+        ];
+    }
+
+    /**
+     * @param  array{session_uuid: string, fingerprint: string, chronology: string, result: array<string, mixed>, legal_analysis: array<string, mixed>, has_analysis_column: bool, now: Carbon}  $turn
+     * @return array{user_id: int, assistant_id: int}
+     */
+    private function persistConsultationTurn(array $turn): array
+    {
+        $ids = ['user_id' => 0, 'assistant_id' => 0];
+
+        DB::transaction(function () use ($turn, &$ids) {
+            $sessionId = $this->resolveOrCreateSessionId($turn);
+            $now = $turn['now'];
+
+            $ids['user_id'] = (int) DB::table('consultation_messages')->insertGetId([
+                'consultation_session_id' => $sessionId,
+                'sender' => 'user',
+                'content' => $turn['chronology'],
+                'rewritten_query' => null,
+                'citations' => null,
+                'retrieval_meta' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            $assistantInsert = [
+                'consultation_session_id' => $sessionId,
+                'sender' => 'assistant',
+                'content' => $turn['result']['answer'],
+                'rewritten_query' => $turn['result']['rewritten_query'],
+                'citations' => json_encode($turn['result']['citations'], JSON_UNESCAPED_UNICODE),
+                'retrieval_meta' => json_encode($turn['result']['retrieval_meta'], JSON_UNESCAPED_UNICODE),
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+            if ($turn['has_analysis_column']) {
+                $assistantInsert['legal_analysis'] = json_encode($turn['legal_analysis'], JSON_UNESCAPED_UNICODE);
+            }
+
+            $ids['assistant_id'] = (int) DB::table('consultation_messages')->insertGetId($assistantInsert);
+        });
+
+        return $ids;
+    }
+
+    /**
+     * @param  array{session_uuid: string, fingerprint: string, chronology: string, now: Carbon}  $turn
+     */
+    private function resolveOrCreateSessionId(array $turn): int
+    {
+        $sessionRecord = DB::table('consultation_sessions')
+            ->where('session_uuid', $turn['session_uuid'])
+            ->first();
+
+        if (! $sessionRecord) {
+            return (int) DB::table('consultation_sessions')->insertGetId([
+                'session_uuid' => $turn['session_uuid'],
+                'session_fingerprint' => $turn['fingerprint'],
+                'title' => mb_substr($turn['chronology'], 0, 120),
+                'last_active_at' => $turn['now'],
+                'created_at' => $turn['now'],
+                'updated_at' => $turn['now'],
+            ]);
+        }
+
+        $sessionId = (int) $sessionRecord->id;
+        DB::table('consultation_sessions')
+            ->where('id', $sessionId)
+            ->update([
+                'last_active_at' => $turn['now'],
+                'updated_at' => $turn['now'],
+            ]);
+
+        return $sessionId;
+    }
+
+    private function ensureKnowledgeIndexed(): void
+    {
+        if (DB::table('knowledge_chunks')->count() === 0
+            && DB::table('dashboard_records')->whereIn('collection', ['documents', 'contents'])->count() > 0
+        ) {
+            $this->ingestionService->ingestAll();
+        }
+    }
+
+    private function enforceRateLimit(
+        Request $request,
+        string $sessionUuid,
+        string $prefix,
+        string $configKey,
+        string $messageTemplate
+    ): ?JsonResponse {
+        $rateKey = $prefix.sha1($sessionUuid.'|'.($request->ip() ?? 'unknown'));
+        $maxAttempts = max(1, (int) config($configKey, 15));
+
+        if (! RateLimiter::tooManyAttempts($rateKey, $maxAttempts)) {
+            RateLimiter::hit($rateKey, 60);
+
+            return null;
+        }
+
+        return response()->json([
+            'message' => sprintf($messageTemplate, RateLimiter::availableIn($rateKey)),
+        ], 429);
+    }
+
+    /**
      * Endpoint khusus analisis pasal, ancaman sanksi, dan eskalasi pengaduan (PBI 2).
      * Menerima kronologi warga dan (opsional) chunk hasil retrieval PBI 1.
      */
     public function analyze(Request $request): JsonResponse
     {
         $sessionUuid = $this->resolveSessionUuid($request);
-        $rateKey = 'bhima-analysis:'.sha1($sessionUuid.'|'.($request->ip() ?? 'unknown'));
-        $maxAttempts = max(1, (int) config('legal_analysis.security.rate_limit_per_minute', 15));
-
-        if (RateLimiter::tooManyAttempts($rateKey, $maxAttempts)) {
-            $retryAfter = RateLimiter::availableIn($rateKey);
-
-            return response()->json([
-                'message' => "Terlalu banyak permintaan analisis dalam waktu singkat. Silakan tunggu {$retryAfter} detik sebelum mencoba kembali.",
-            ], 429);
+        $rateLimited = $this->enforceRateLimit(
+            $request,
+            $sessionUuid,
+            'bhima-analysis:',
+            'legal_analysis.security.rate_limit_per_minute',
+            'Terlalu banyak permintaan analisis dalam waktu singkat. Silakan tunggu %d detik sebelum mencoba kembali.'
+        );
+        if ($rateLimited !== null) {
+            return $rateLimited;
         }
-
-        RateLimiter::hit($rateKey, 60);
 
         $minLen = (int) config('legal_analysis.security.min_chronology_length', 10);
         $maxLen = (int) config('legal_analysis.security.max_chronology_length', 4000);
@@ -499,8 +583,10 @@ class ConsultationController extends Controller
 
         abort_if(! $record && $chunks->isEmpty(), 404);
 
-        $payload = $record ? (json_decode((string) $record->payload, true) ?: []) : [];
+        $decodedPayload = json_decode((string) $record?->payload, true);
+        $payload = is_array($decodedPayload) ? $decodedPayload : [];
         $firstChunk = $chunks->first();
+        $fallbackCategory = $record?->collection === 'documents' ? 'JDIH' : 'SOP';
 
         $document = [
             'key' => $key,
@@ -508,7 +594,7 @@ class ConsultationController extends Controller
             'type' => $payload['type'] ?? $firstChunk?->document_type ?? 'Dokumen Rujukan',
             'number' => $payload['number'] ?? $firstChunk?->document_number ?? '-',
             'year' => $payload['year'] ?? $firstChunk?->document_year ?? '-',
-            'category' => $firstChunk?->category ?? (($record?->collection === 'documents') ? 'JDIH' : 'SOP'),
+            'category' => $firstChunk?->category ?? $fallbackCategory,
             'topic' => $payload['topic'] ?? $payload['category'] ?? $firstChunk?->topic ?? 'Umum',
             'summary' => $payload['summary'] ?? null,
             'updated' => $payload['updated'] ?? null,
@@ -540,7 +626,7 @@ class ConsultationController extends Controller
     private function resolveSessionUuid(Request $request): string
     {
         $candidate = (string) ($request->header('X-Consultation-Session') ?: $request->input('session_id', ''));
-        if ($candidate !== '' && preg_match('/^[A-Za-z0-9_-]{12,64}$/', $candidate)) {
+        if ($this->isValidSessionId($candidate)) {
             if ($request->hasSession()) {
                 $request->session()->put('bhima_consultation_session_uuid', $candidate);
             }
@@ -550,17 +636,22 @@ class ConsultationController extends Controller
 
         if ($request->hasSession()) {
             $existing = (string) $request->session()->get('bhima_consultation_session_uuid', '');
-            if ($existing !== '' && preg_match('/^[A-Za-z0-9_-]{12,64}$/', $existing)) {
+            if ($this->isValidSessionId($existing)) {
                 return $existing;
             }
-
-            $generated = (string) Str::uuid();
-            $request->session()->put('bhima_consultation_session_uuid', $generated);
-
-            return $generated;
         }
 
-        return (string) Str::uuid();
+        $generated = (string) Str::uuid();
+        if ($request->hasSession()) {
+            $request->session()->put('bhima_consultation_session_uuid', $generated);
+        }
+
+        return $generated;
+    }
+
+    private function isValidSessionId(string $candidate): bool
+    {
+        return $candidate !== '' && preg_match('/^[A-Za-z0-9_-]{12,64}$/', $candidate) === 1;
     }
 
     /**

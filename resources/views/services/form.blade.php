@@ -65,19 +65,19 @@
     <label>
         {{ $record?->file_path ? 'Ganti dokumen panduan' : 'Dokumen panduan / persyaratan' }} (PDF, maksimal 10 MB)
         <input type="file" name="file" accept=".pdf,application/pdf">
-        <span data-file-status role="status" class="muted" style="display:block;margin-top:6px">
+        <output data-file-status class="muted" style="display:block;margin-top:6px">
             Tidak memilih file baru.
             @if ($record?->file_path)
                 Dokumen saat ini: {{ $data['filename'] ?? 'panduan.pdf' }}. Tetap digunakan jika tidak diganti.
                 <a class="text-link" href="{{ route('services.download', $record->record_key) }}">Unduh PDF saat ini</a>
             @endif
-        </span>
+        </output>
     </label>
 
     <div class="form-actions">
         <a class="button-link btn-glass" href="{{ route('services.manage') }}">Batal</a>
         <button type="submit" class="primary">Simpan informasi</button>
     </div>
-    <p data-submit-status role="status" class="muted"></p>
+    <output data-submit-status class="muted" style="display:block"></output>
 </form>
 @endsection

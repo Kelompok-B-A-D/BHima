@@ -83,7 +83,7 @@
 
             <main id="main-content">
                 @if (session('success'))
-                    <div class="notice success" role="status">{{ session('success') }}</div>
+                    <output class="block notice success">{{ session('success') }}</output>
                 @endif
                 @if ($errors->any())
                     <div class="notice error" role="alert">
@@ -130,10 +130,10 @@
         <main id="portal-main-content" class="w-full pt-24 min-[641px]:pt-28 pb-10 min-[641px]:pb-14 bg-transparent relative min-h-[calc(100vh-280px)] stitch-print-full">
             <div class="max-w-[1200px] mx-auto w-full px-4 min-[641px]:px-6 space-y-6 min-[641px]:space-y-8">
                 @if (session('success'))
-                    <div role="status" class="rounded-[20px] bg-[#DCFCE7] border border-[#BBF7D0] text-[#166534] p-4 min-[641px]:p-5 flex items-start gap-3">
+                    <output class="rounded-[20px] bg-[#DCFCE7] border border-[#BBF7D0] text-[#166534] p-4 min-[641px]:p-5 flex items-start gap-3">
                         <span class="material-symbols-outlined text-[22px] shrink-0 mt-0.5" aria-hidden="true">check_circle</span>
                         <p class="text-sm font-semibold">{{ session('success') }}</p>
-                    </div>
+                    </output>
                 @endif
                 @if ($errors->any())
                     <div role="alert" class="rounded-[20px] bg-[#FEE2E2] border border-[#FCA5A5] text-[#991B1B] p-4 min-[641px]:p-5 space-y-1.5 text-sm">

@@ -40,100 +40,130 @@ class MockProvider implements AnalysisProvider
             ];
         }
 
-        $rujukan = [];
-        $seenDocs = [];
-        $pasalRelevan = [];
-        $ancamanSanksi = [];
-        $hasSanctionInContext = false;
-        $amendedNotes = [];
+        $state = [
+            'no_sanction_text' => $noSanctionText,
+            'rujukan' => [],
+            'seen_docs' => [],
+            'pasal_relevan' => [],
+            'ancaman_sanksi' => [],
+            'has_sanction' => false,
+            'amended_notes' => [],
+        ];
 
         foreach ($chunks as $chunk) {
-            if (strtolower((string) ($chunk['status_berlaku'] ?? 'berlaku')) === 'dicabut') {
-                continue;
-            }
-
-            $docName = trim((string) ($chunk['document_name'] ?? ''));
-            $docNumber = trim((string) ($chunk['document_number'] ?? ''));
-            $docYear = trim((string) ($chunk['document_year'] ?? ''));
-            $articleLabel = trim((string) ($chunk['article_label'] ?? ''));
-            $sourceUrl = trim((string) ($chunk['source_url'] ?? ''));
-            $officialUrl = trim((string) ($chunk['source_page_url'] ?? ''));
-            $statusBerlaku = strtolower(trim((string) ($chunk['status_berlaku'] ?? 'berlaku')));
-            $diubahOleh = trim((string) ($chunk['diubah_oleh'] ?? ''));
-            $content = trim((string) ($chunk['content'] ?? ''));
-            $topic = trim((string) ($chunk['topic'] ?? 'Layanan Publik'));
-
-            if ($docName === '' || $articleLabel === '' || $content === '') {
-                continue;
-            }
-
-            $nomorTahun = $this->formatNomorTahun($docNumber, $docYear);
-            $docDedupKey = mb_strtolower($docName.'|'.$nomorTahun, 'UTF-8');
-
-            if (! isset($seenDocs[$docDedupKey])) {
-                $seenDocs[$docDedupKey] = true;
-                $rujukanEntry = [
-                    'dokumen' => $docName,
-                    'nomor_tahun' => $nomorTahun,
-                    'tautan' => $sourceUrl,
-                    'status_berlaku' => $statusBerlaku,
-                ];
-                if ($officialUrl !== '') {
-                    $rujukanEntry['tautan_resmi'] = $officialUrl;
-                }
-                if ($diubahOleh !== '') {
-                    $rujukanEntry['diubah_oleh'] = $diubahOleh;
-                    if ($statusBerlaku === 'diubah') {
-                        $amendedNotes[$docDedupKey] = "{$docName} ({$nomorTahun}) diubah oleh {$diubahOleh}";
-                    }
-                }
-                $rujukan[] = $rujukanEntry;
-            }
-
-            $pasalRelevan[] = [
-                'pasal' => $articleLabel,
-                'dokumen' => $docName,
-                'penjelasan_awam' => $this->buildPlainExplanation($articleLabel, $docName, $content),
-                'alasan_terkait_kronologi' => $this->buildRelevanceReason($chronology, $articleLabel, $docName, $topic, $content),
-            ];
-
-            $storedSanctionText = trim((string) ($chunk['sanksi_teks'] ?? ''));
-            if ($storedSanctionText !== '') {
-                $extractedSanction = [
-                    'jenis' => strtolower(trim((string) ($chunk['sanksi_jenis'] ?? 'lainnya'))) ?: 'lainnya',
-                    'bunyi_sanksi_ringkas' => $storedSanctionText,
-                ];
-            } else {
-                $extractedSanction = self::extractSanctionFromChunkContent($content, $noSanctionText);
-            }
-
-            if ($extractedSanction['bunyi_sanksi_ringkas'] !== $noSanctionText) {
-                $hasSanctionInContext = true;
-            }
-
-            $ancamanSanksi[] = [
-                'pasal' => $articleLabel,
-                'jenis' => $extractedSanction['jenis'],
-                'bunyi_sanksi_ringkas' => $extractedSanction['bunyi_sanksi_ringkas'],
-                'dokumen' => $docName,
-            ];
+            $this->processChunk($chunk, $chronology, $state);
         }
 
-        $perluEskalasi = $this->shouldEscalate($chronology, $chunks, $hasSanctionInContext);
-
+        $perluEskalasi = $this->shouldEscalate($chronology, $chunks, $state['has_sanction']);
         $catatan = 'Daftar pasal di atas merupakan pasal yang berpotensi terkait berdasarkan pencocokan kronologi terhadap dokumen JDIH dan SOP layanan, bukan putusan bahwa pelanggaran pasti terjadi. ';
-        if (! empty($amendedNotes)) {
-            $catatan .= 'Catatan status peraturan: '.implode('; ', array_values($amendedNotes)).'. ';
+        if (! empty($state['amended_notes'])) {
+            $catatan .= 'Catatan status peraturan: '.implode('; ', array_values($state['amended_notes'])).'. ';
         }
         $catatan .= (string) config('legal_analysis.disclaimer');
 
         return [
-            'rujukan' => $rujukan,
-            'pasal_relevan' => $pasalRelevan,
-            'ancaman_sanksi' => $ancamanSanksi,
+            'rujukan' => $state['rujukan'],
+            'pasal_relevan' => $state['pasal_relevan'],
+            'ancaman_sanksi' => $state['ancaman_sanksi'],
             'perlu_eskalasi' => $perluEskalasi,
             'catatan' => $catatan,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $chunk
+     * @param  array<string, mixed>  $state
+     */
+    private function processChunk(array $chunk, string $chronology, array &$state): void
+    {
+        if (strtolower((string) ($chunk['status_berlaku'] ?? 'berlaku')) === 'dicabut') {
+            return;
+        }
+
+        $fields = $this->extractChunkFields($chunk);
+        if ($fields['document_name'] === '' || $fields['article_label'] === '' || $fields['content'] === '') {
+            return;
+        }
+
+        $nomorTahun = $this->formatNomorTahun($fields['document_number'], $fields['document_year']);
+        $docDedupKey = mb_strtolower($fields['document_name'].'|'.$nomorTahun, 'UTF-8');
+        $this->appendRujukanEntry($fields, $nomorTahun, $docDedupKey, $state);
+
+        $state['pasal_relevan'][] = [
+            'pasal' => $fields['article_label'],
+            'dokumen' => $fields['document_name'],
+            'penjelasan_awam' => $this->buildPlainExplanation($fields['article_label'], $fields['document_name'], $fields['content']),
+            'alasan_terkait_kronologi' => $this->buildRelevanceReason($fields),
+        ];
+
+        $extractedSanction = $fields['sanksi_teks'] !== ''
+            ? [
+                'jenis' => $fields['sanksi_jenis'],
+                'bunyi_sanksi_ringkas' => $fields['sanksi_teks'],
+            ]
+            : self::extractSanctionFromChunkContent($fields['content'], $state['no_sanction_text']);
+
+        if ($extractedSanction['bunyi_sanksi_ringkas'] !== $state['no_sanction_text']) {
+            $state['has_sanction'] = true;
+        }
+
+        $state['ancaman_sanksi'][] = [
+            'pasal' => $fields['article_label'],
+            'jenis' => $extractedSanction['jenis'],
+            'bunyi_sanksi_ringkas' => $extractedSanction['bunyi_sanksi_ringkas'],
+            'dokumen' => $fields['document_name'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $chunk
+     * @return array<string, string>
+     */
+    private function extractChunkFields(array $chunk): array
+    {
+        return [
+            'document_name' => trim((string) ($chunk['document_name'] ?? '')),
+            'document_number' => trim((string) ($chunk['document_number'] ?? '')),
+            'document_year' => trim((string) ($chunk['document_year'] ?? '')),
+            'article_label' => trim((string) ($chunk['article_label'] ?? '')),
+            'source_url' => trim((string) ($chunk['source_url'] ?? '')),
+            'source_page_url' => trim((string) ($chunk['source_page_url'] ?? '')),
+            'status_berlaku' => strtolower(trim((string) ($chunk['status_berlaku'] ?? 'berlaku'))),
+            'diubah_oleh' => trim((string) ($chunk['diubah_oleh'] ?? '')),
+            'content' => trim((string) ($chunk['content'] ?? '')),
+            'topic' => trim((string) ($chunk['topic'] ?? 'Layanan Publik')),
+            'sanksi_teks' => trim((string) ($chunk['sanksi_teks'] ?? '')),
+            'sanksi_jenis' => strtolower(trim((string) ($chunk['sanksi_jenis'] ?? 'lainnya'))) ?: 'lainnya',
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $fields
+     * @param  array<string, mixed>  $state
+     */
+    private function appendRujukanEntry(array $fields, string $nomorTahun, string $docDedupKey, array &$state): void
+    {
+        if (isset($state['seen_docs'][$docDedupKey])) {
+            return;
+        }
+
+        $state['seen_docs'][$docDedupKey] = true;
+        $entry = [
+            'dokumen' => $fields['document_name'],
+            'nomor_tahun' => $nomorTahun,
+            'tautan' => $fields['source_url'],
+            'status_berlaku' => $fields['status_berlaku'],
+        ];
+        if ($fields['source_page_url'] !== '') {
+            $entry['tautan_resmi'] = $fields['source_page_url'];
+        }
+        if ($fields['diubah_oleh'] !== '') {
+            $entry['diubah_oleh'] = $fields['diubah_oleh'];
+            if ($fields['status_berlaku'] === 'diubah') {
+                $state['amended_notes'][$docDedupKey] = "{$fields['document_name']} ({$nomorTahun}) diubah oleh {$fields['diubah_oleh']}";
+            }
+        }
+        $state['rujukan'][] = $entry;
     }
 
     /**
@@ -152,41 +182,51 @@ class MockProvider implements AnalysisProvider
             ];
         }
 
-        // 1. Sanksi Pidana eksplisit (tetap utuh melewati titik pemisah ribuan seperti Rp75.000.000,00)
-        if (preg_match('/(dipidana\s+dengan\s+(?:[^.]|\.(?=\d))+)/iu', $normalized, $m)) {
-            return [
-                'jenis' => 'pidana',
-                'bunyi_sanksi_ringkas' => trim($m[1], " .;,"),
-            ];
-        }
+        $sentences = preg_split('/\.(?!\d)/u', $normalized) ?: [$normalized];
+        $matchers = [
+            'pidana' => [
+                '/dipidana\s+dengan\s+/iu',
+                '/(?:pidana\s+penjara|penjara\s+paling\s+lama|pidana\s+denda)/iu',
+            ],
+            'administratif' => [
+                '/(?:dijatuhi\s+hukuman\s+disiplin|dikenakan\s+sanksi\s+administratif|sanksi\s+administratif\s+berupa|dikenakan\s+denda\s+sesuai)/iu',
+            ],
+            'perdata' => [
+                '/(?:berhak\s+menggugat\s+dan\s+menerima\s+ganti\s+rugi|bertanggung\s+jawab\s+memberikan\s+ganti\s+rugi|pemberian\s+ganti\s+rugi\s+berupa)/iu',
+            ],
+        ];
 
-        if (preg_match('/((?:pidana\s+penjara|penjara\s+paling\s+lama|pidana\s+denda)(?:[^.]|\.(?=\d))+)/iu', $normalized, $m)) {
-            return [
-                'jenis' => 'pidana',
-                'bunyi_sanksi_ringkas' => trim($m[1], " .;,"),
-            ];
-        }
-
-        // 2. Sanksi Administratif eksplisit (dijatuhi Hukuman Disiplin ..., dikenakan denda ..., sanksi administratif ...)
-        if (preg_match('/((?:dijatuhi\s+hukuman\s+disiplin|dikenakan\s+sanksi\s+administratif|sanksi\s+administratif\s+berupa|dikenakan\s+denda\s+sesuai)(?:[^.]|\.(?=\d))+)/iu', $normalized, $m)) {
-            return [
-                'jenis' => 'administratif',
-                'bunyi_sanksi_ringkas' => trim($m[1], " .;,"),
-            ];
-        }
-
-        // 3. Tuntutan / Ganti Rugi Perdata eksplisit (menerima ganti rugi ..., memberikan ganti rugi ...)
-        if (preg_match('/((?:berhak\s+menggugat\s+dan\s+menerima\s+ganti\s+rugi|bertanggung\s+jawab\s+memberikan\s+ganti\s+rugi|pemberian\s+ganti\s+rugi\s+berupa)(?:[^.]|\.(?=\d))+)/iu', $normalized, $m)) {
-            return [
-                'jenis' => 'perdata',
-                'bunyi_sanksi_ringkas' => trim($m[1], " .;,"),
-            ];
+        foreach ($matchers as $jenis => $patterns) {
+            $excerpt = self::matchSanctionExcerpt($sentences, $patterns);
+            if ($excerpt !== null) {
+                return [
+                    'jenis' => $jenis,
+                    'bunyi_sanksi_ringkas' => $excerpt,
+                ];
+            }
         }
 
         return [
             'jenis' => 'lainnya',
             'bunyi_sanksi_ringkas' => $noSanctionText,
         ];
+    }
+
+    /**
+     * @param  list<string>  $sentences
+     * @param  list<string>  $patterns
+     */
+    private static function matchSanctionExcerpt(array $sentences, array $patterns): ?string
+    {
+        foreach ($patterns as $pattern) {
+            foreach ($sentences as $sentence) {
+                if (preg_match($pattern, $sentence, $match, PREG_OFFSET_CAPTURE) === 1) {
+                    return trim(substr($sentence, $match[0][1]), ' .;,');
+                }
+            }
+        }
+
+        return null;
     }
 
     private function formatNomorTahun(string $docNumber, string $docYear): string
@@ -217,30 +257,37 @@ class MockProvider implements AnalysisProvider
     private function buildSimpleTermNote(string $content): string
     {
         $lower = mb_strtolower($content, 'UTF-8');
-        if (str_contains($lower, 'bipartit')) {
-            return '(Istilah bipartit berarti perundingan musyawarah langsung antara pekerja dan pengusaha).';
-        }
-        if (str_contains($lower, 'gawat darurat')) {
-            return '(Gawat darurat berarti kondisi medis mengancam nyawa yang wajib ditangani segera tanpa syarat uang muka).';
-        }
-        if (str_contains($lower, 'gratifikasi') || str_contains($lower, 'pungutan')) {
-            return '(Pungutan di luar ketentuan resmi dilarang dalam pelayanan masyarakat).';
-        }
-        if (str_contains($lower, 'litigasi') || str_contains($lower, 'nonlitigasi')) {
-            return '(Litigasi adalah penanganan di pengadilan, sedangkan nonlitigasi di luar pengadilan seperti mediasi/konsultasi).';
+        $notes = [
+            'bipartit' => '(Istilah bipartit berarti perundingan musyawarah langsung antara pekerja dan pengusaha).',
+            'gawat darurat' => '(Gawat darurat berarti kondisi medis mengancam nyawa yang wajib ditangani segera tanpa syarat uang muka).',
+            'gratifikasi' => '(Pungutan di luar ketentuan resmi dilarang dalam pelayanan masyarakat).',
+            'pungutan' => '(Pungutan di luar ketentuan resmi dilarang dalam pelayanan masyarakat).',
+            'litigasi' => '(Litigasi adalah penanganan di pengadilan, sedangkan nonlitigasi di luar pengadilan seperti mediasi/konsultasi).',
+            'nonlitigasi' => '(Litigasi adalah penanganan di pengadilan, sedangkan nonlitigasi di luar pengadilan seperti mediasi/konsultasi).',
+        ];
+
+        foreach ($notes as $keyword => $note) {
+            if (str_contains($lower, $keyword)) {
+                return $note;
+            }
         }
 
         return '';
     }
 
-    private function buildRelevanceReason(string $chronology, string $articleLabel, string $docName, string $topic, string $content): string
+    /**
+     * @param  array<string, string>  $fields
+     */
+    private function buildRelevanceReason(array $fields): string
     {
+        $content = $fields['content'];
         $snippet = mb_strlen($content) > 140 ? mb_substr($content, 0, 137).'...' : $content;
+        $topic = $fields['topic'];
 
         return sprintf(
             'Ketentuan %s dalam %s berpotensi terkait dengan kronologi warga pada kategori %s karena memuat aturan: "%s"',
-            $articleLabel,
-            $docName,
+            $fields['article_label'],
+            $fields['document_name'],
             $topic !== '' ? $topic : 'Layanan Hukum',
             $snippet
         );

@@ -45,7 +45,44 @@ class DashboardDataController extends Controller
             return $this->saveAccount($request);
         }
         $base = $request->validate(['id' => 'required|string|max:80|regex:/^[A-Za-z0-9_-]+$/']);
-        $rules = match ($collection) {
+        $input = $request->validate($this->saveRules($collection));
+        if ($collection === 'budgets') {
+            $input['title'] = trim($input['title']);
+        }
+        DB::transaction(function () use ($request, $collection, $base, $input, $admin) {
+            // A user row lock serializes capacity checks and per-record changes for this internal workspace.
+            DB::table('users')->orderBy('id')->lockForUpdate()->get(['id']);
+            $record = DB::table('dashboard_records')->where('collection', $collection)->where('record_key', $base['id'])->lockForUpdate()->first();
+            $old = $record ? json_decode($record->payload, true) : [];
+            $assigned = $record?->assigned_to;
+            if ($collection === 'budgets') {
+                $this->assertUniqueBudget($base['id'], $input);
+            }
+            if ($collection === 'complaints') {
+                [$payload, $assigned] = $this->applyComplaintSave($request, $base['id'], $input, $old, $record, $assigned, $admin);
+            } else {
+                $payload = [...$old, ...collect($input)->except('file')->all(), 'id' => $base['id'], 'updated' => now()->toDateString()];
+            }
+            $filePath = $record?->file_path;
+            if ($collection === 'documents') {
+                [$payload, $filePath] = $this->applyDocumentSave($request, $record, $base['id'], $payload, $filePath);
+            }
+            DB::table('dashboard_records')->updateOrInsert(['collection' => $collection, 'record_key' => $base['id']], ['payload' => json_encode($payload), 'assigned_to' => $assigned, 'file_path' => $filePath, 'updated_at' => now(), 'created_at' => $record?->created_at ?? now()]);
+            if ($collection === 'documents') {
+                DB::table('knowledge_chunks')->where('document_key', $base['id'])->delete();
+            }
+            $this->audit($request, 'Memperbarui '.$collection.' '.$base['id']);
+        });
+
+        return response()->json(['message' => 'Perubahan tersimpan.']);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function saveRules(string $collection): array
+    {
+        return match ($collection) {
             'contents' => ['title' => 'required|string|max:200', 'category' => 'required|in:SOP,Panduan,Pengumuman,Informasi', 'body' => 'required|string|max:50000', 'status' => 'required|in:Draf,Terbit'],
             'documents' => ['title' => 'required|string|max:200', 'number' => 'required|string|max:100', 'year' => 'required|integer|min:1900|max:2100', 'category' => 'required|string|max:100', 'summary' => 'required|string|max:10000', 'file' => 'nullable|file|mimes:pdf|mimetypes:application/pdf|max:10240'],
             'budgets' => ['title' => 'required|string|max:200', 'year' => 'required|integer|min:1900|max:2100', 'allocation' => 'required|numeric|min:0|max:999999999999', 'realized' => 'required|numeric|min:0|lte:allocation'],
@@ -60,149 +97,219 @@ class DashboardDataController extends Controller
                 'follow_up_file' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
             ],
         };
-        $input = $request->validate($rules);
-        if ($collection === 'budgets') {
-            $input['title'] = trim($input['title']);
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     */
+    private function assertUniqueBudget(string $recordKey, array $input): void
+    {
+        $title = $this->normalizedBudgetTitle($input['title']);
+        $duplicate = DB::table('dashboard_records')
+            ->where('collection', 'budgets')
+            ->where('record_key', '!=', $recordKey)
+            ->lockForUpdate()
+            ->get(['payload'])
+            ->first(function ($budget) use ($input, $title) {
+                $payload = json_decode($budget->payload, true);
+
+                return (int) ($payload['year'] ?? 0) === (int) $input['year']
+                    && $this->normalizedBudgetTitle((string) ($payload['title'] ?? '')) === $title;
+            });
+
+        if ($duplicate) {
+            throw ValidationException::withMessages([
+                'title' => 'Bidang kegiatan sudah memiliki anggaran untuk tahun tersebut.',
+            ]);
         }
-        DB::transaction(function () use ($request, $collection, $base, $input, $admin) {
-            // A user row lock serializes capacity checks and per-record changes for this internal workspace.
-            DB::table('users')->orderBy('id')->lockForUpdate()->get(['id']);
-            $record = DB::table('dashboard_records')->where('collection', $collection)->where('record_key', $base['id'])->lockForUpdate()->first();
-            $old = $record ? json_decode($record->payload, true) : [];
-            $assigned = $record?->assigned_to;
-            if ($collection === 'budgets') {
-                $title = $this->normalizedBudgetTitle($input['title']);
-                $duplicate = DB::table('dashboard_records')
-                    ->where('collection', 'budgets')
-                    ->where('record_key', '!=', $base['id'])
-                    ->lockForUpdate()
-                    ->get(['payload'])
-                    ->first(function ($budget) use ($input, $title) {
-                        $payload = json_decode($budget->payload, true);
+    }
 
-                        return (int) ($payload['year'] ?? 0) === (int) $input['year']
-                            && $this->normalizedBudgetTitle((string) ($payload['title'] ?? '')) === $title;
-                    });
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>  $old
+     * @return array{0: array<string, mixed>, 1: mixed}
+     */
+    private function applyComplaintSave(Request $request, string $recordKey, array $input, array $old, ?object $record, mixed $assigned, bool $admin): array
+    {
+        abort_unless($record && ($admin || $assigned === $request->user()->id), 403);
+        $action = $input['action'];
+        if ($action === 'assign') {
+            abort_unless($admin, 403);
+            $assignee = User::findOrFail($input['assigned_to']);
+            abort_unless($assignee->is_active && $assignee->role === 'verifikator', 422);
+            $assigned = $assignee->id;
+            $old['officer'] = $assignee->name;
+        } else {
+            $old = $this->applyComplaintStatusChange($request, $recordKey, $action, $input, $old);
+        }
+        $old['notes'][] = ['date' => now()->toIso8601String(), 'text' => $input['note'], 'by' => $request->user()->name];
+        $old['history'][] = ['date' => now()->toIso8601String(), 'text' => $input['action'].' · '.$old['status']];
 
-                if ($duplicate) {
-                    throw ValidationException::withMessages([
-                        'title' => 'Bidang kegiatan sudah memiliki anggaran untuk tahun tersebut.',
-                    ]);
-                }
-            }
-            if ($collection === 'complaints') {
-                abort_unless($record && ($admin || $assigned === $request->user()->id), 403);
-                $action = $input['action'];
-                if ($action === 'assign') {
-                    abort_unless($admin, 403);
-                    $assignee = User::findOrFail($input['assigned_to']);
-                    abort_unless($assignee->is_active && $assignee->role === 'verifikator', 422);
-                    $assigned = $assignee->id;
-                    $old['officer'] = $assignee->name;
-                } else {
-                    $status = match ($action) {
-                        'verify' => 'Menunggu Disposisi', 'complete' => 'Menunggu Kelengkapan', 'reject' => 'Ditolak', 'dispatch' => 'Dalam Proses', 'status' => $input['status'] ?? null, default => $old['status'],
-                    };
-                    if ($action === 'status' && ! in_array($status, ['Dalam Proses', 'Selesai'], true)) {
-                        throw ValidationException::withMessages(['status' => 'Pilih status tindak lanjut yang tersedia.']);
-                    }
-                    $allowed = match ($action) {
-                        'verify', 'complete', 'reject' => ['Baru', 'Menunggu Verifikasi', 'Menunggu Kelengkapan'],
-                        'dispatch' => ['Menunggu Disposisi'],
-                        'status' => ['Dalam Proses'],
-                        default => self::STATUSES,
-                    };
-                    if (! in_array($old['status'], $allowed, true)) {
-                        throw ValidationException::withMessages(['action' => 'Tindakan tidak sesuai tahapan laporan. Muat ulang data.']);
-                    }
-                    if ($action === 'complete') {
-                        $documents = collect(preg_split('/\r\n|\r|\n/', (string) ($input['requested_documents'] ?? '')) ?: [])
-                            ->map(fn ($line) => trim(strip_tags($line)))
-                            ->filter(fn ($line) => $line !== '')
-                            ->values()
-                            ->all();
-                        if ($documents === []) {
-                            throw ValidationException::withMessages([
-                                'requested_documents' => 'Sebutkan minimal satu dokumen kelengkapan yang diminta.',
-                            ]);
-                        }
-                        $old['completeness_request'] = [
-                            'note' => $input['note'],
-                            'documents' => $documents,
-                            'requested_at' => now()->toIso8601String(),
-                            'requested_by' => $request->user()->name,
-                            'fulfilled_at' => null,
-                        ];
-                    } elseif ($action === 'reject') {
-                        $old['rejection_reason'] = $input['note'];
-                    } elseif ($action === 'dispatch') {
-                        $old['agency'] = $input['agency'];
-                        $old['dispositions'] = is_array($old['dispositions'] ?? null) ? $old['dispositions'] : [];
-                        $old['dispositions'][] = [
-                            'agency' => $input['agency'],
-                            'date' => now()->toIso8601String(),
-                            'note' => $input['note'],
-                            'by' => $request->user()->name,
-                        ];
-                    } elseif ($action === 'status') {
-                        $summary = trim((string) ($input['follow_up_summary'] ?? ''));
-                        $existingSummary = trim((string) ($old['follow_up']['summary'] ?? ''));
-                        if ($status === 'Selesai' && $summary === '' && $existingSummary === '') {
-                            throw ValidationException::withMessages([
-                                'follow_up_summary' => 'Ringkasan hasil tindak lanjut wajib diisi sebelum menandai selesai.',
-                            ]);
-                        }
-                        if ($summary !== '' || $request->hasFile('follow_up_file')) {
-                            $followUp = is_array($old['follow_up'] ?? null) ? $old['follow_up'] : [];
-                            if ($summary !== '') {
-                                $followUp['summary'] = $summary;
-                            }
-                            if ($request->hasFile('follow_up_file')) {
-                                $file = $request->file('follow_up_file');
-                                $followUp['attachment'] = [
-                                    'name' => $file->getClientOriginalName(),
-                                    'path' => $file->store('complaints/'.$base['id'].'/tindak-lanjut', 'local'),
-                                    'mime' => $file->getMimeType(),
-                                    'size' => $file->getSize(),
-                                ];
-                            }
-                            $followUp['updated_at'] = now()->toIso8601String();
-                            $followUp['by'] = $request->user()->name;
-                            $old['follow_up'] = $followUp;
-                        }
-                    }
-                    $old['status'] = $status;
-                }
-                $old['notes'][] = ['date' => now()->toIso8601String(), 'text' => $input['note'], 'by' => $request->user()->name];
-                $old['history'][] = ['date' => now()->toIso8601String(), 'text' => $input['action'].' · '.$old['status']];
-                $payload = $old;
-            } else {
-                $payload = [...$old, ...collect($input)->except('file')->all(), 'id' => $base['id'], 'updated' => now()->toDateString()];
-            }
-            $filePath = $record?->file_path;
-            if ($collection === 'documents') {
-                if (! $record && DB::table('dashboard_records')->where('collection', 'documents')->count() >= 100) {
-                    throw ValidationException::withMessages(['file' => 'Kapasitas maksimal 100 dokumen.']);
-                }
-                if (! $record && ! $request->hasFile('file')) {
-                    throw ValidationException::withMessages(['file' => 'Dokumen PDF wajib diunggah.']);
-                }
-                if ($request->hasFile('file')) {
-                    $filePath = $request->file('file')->store('jdih', 'local');
-                    $payload['filename'] = $request->file('file')->getClientOriginalName();
-                }
-                // Metadata or file changes must not leave an older indexed version publicly retrievable.
-                $payload['status'] = 'Menunggu';
-                $payload['extraction'] = 'Menunggu';
-            }
-            DB::table('dashboard_records')->updateOrInsert(['collection' => $collection, 'record_key' => $base['id']], ['payload' => json_encode($payload), 'assigned_to' => $assigned, 'file_path' => $filePath, 'updated_at' => now(), 'created_at' => $record?->created_at ?? now()]);
-            if ($collection === 'documents') {
-                DB::table('knowledge_chunks')->where('document_key', $base['id'])->delete();
-            }
-            $this->audit($request, 'Memperbarui '.$collection.' '.$base['id']);
-        });
+        return [$old, $assigned];
+    }
 
-        return response()->json(['message' => 'Perubahan tersimpan.']);
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>  $old
+     * @return array<string, mixed>
+     */
+    private function applyComplaintStatusChange(Request $request, string $recordKey, string $action, array $input, array $old): array
+    {
+        $status = match ($action) {
+            'verify' => 'Menunggu Disposisi', 'complete' => 'Menunggu Kelengkapan', 'reject' => 'Ditolak', 'dispatch' => 'Dalam Proses', 'status' => $input['status'] ?? null, default => $old['status'],
+        };
+        if ($action === 'status' && ! in_array($status, ['Dalam Proses', 'Selesai'], true)) {
+            throw ValidationException::withMessages(['status' => 'Pilih status tindak lanjut yang tersedia.']);
+        }
+        $allowed = match ($action) {
+            'verify', 'complete', 'reject' => ['Baru', 'Menunggu Verifikasi', 'Menunggu Kelengkapan'],
+            'dispatch' => ['Menunggu Disposisi'],
+            'status' => ['Dalam Proses'],
+            default => self::STATUSES,
+        };
+        if (! in_array($old['status'], $allowed, true)) {
+            throw ValidationException::withMessages(['action' => 'Tindakan tidak sesuai tahapan laporan. Muat ulang data.']);
+        }
+        $old = $this->applyComplaintActionFields($request, $recordKey, $action, $status, $input, $old);
+        $old['status'] = $status;
+
+        return $old;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>  $old
+     * @return array<string, mixed>
+     */
+    private function applyComplaintActionFields(Request $request, string $recordKey, string $action, mixed $status, array $input, array $old): array
+    {
+        return match ($action) {
+            'complete' => $this->applyCompletenessRequest($request, $input, $old),
+            'reject' => $this->applyRejectionReason($input, $old),
+            'dispatch' => $this->applyDispatchAction($request, $input, $old),
+            'status' => $this->applyFollowUpAction($request, $recordKey, $status, $input, $old),
+            default => $old,
+        };
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>  $old
+     * @return array<string, mixed>
+     */
+    private function applyRejectionReason(array $input, array $old): array
+    {
+        $old['rejection_reason'] = $input['note'];
+
+        return $old;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>  $old
+     * @return array<string, mixed>
+     */
+    private function applyCompletenessRequest(Request $request, array $input, array $old): array
+    {
+        $documents = collect(preg_split('/\r\n|\r|\n/', (string) ($input['requested_documents'] ?? '')) ?: [])
+            ->map(fn ($line) => trim(strip_tags($line)))
+            ->filter(fn ($line) => $line !== '')
+            ->values()
+            ->all();
+        if ($documents === []) {
+            throw ValidationException::withMessages([
+                'requested_documents' => 'Sebutkan minimal satu dokumen kelengkapan yang diminta.',
+            ]);
+        }
+        $old['completeness_request'] = [
+            'note' => $input['note'],
+            'documents' => $documents,
+            'requested_at' => now()->toIso8601String(),
+            'requested_by' => $request->user()->name,
+            'fulfilled_at' => null,
+        ];
+
+        return $old;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>  $old
+     * @return array<string, mixed>
+     */
+    private function applyDispatchAction(Request $request, array $input, array $old): array
+    {
+        $old['agency'] = $input['agency'];
+        $old['dispositions'] = is_array($old['dispositions'] ?? null) ? $old['dispositions'] : [];
+        $old['dispositions'][] = [
+            'agency' => $input['agency'],
+            'date' => now()->toIso8601String(),
+            'note' => $input['note'],
+            'by' => $request->user()->name,
+        ];
+
+        return $old;
+    }
+
+    /**
+     * @param  array<string, mixed>  $input
+     * @param  array<string, mixed>  $old
+     * @return array<string, mixed>
+     */
+    private function applyFollowUpAction(Request $request, string $recordKey, mixed $status, array $input, array $old): array
+    {
+        $summary = trim((string) ($input['follow_up_summary'] ?? ''));
+        $existingSummary = trim((string) ($old['follow_up']['summary'] ?? ''));
+        if ($status === 'Selesai' && $summary === '' && $existingSummary === '') {
+            throw ValidationException::withMessages([
+                'follow_up_summary' => 'Ringkasan hasil tindak lanjut wajib diisi sebelum menandai selesai.',
+            ]);
+        }
+        if ($summary === '' && ! $request->hasFile('follow_up_file')) {
+            return $old;
+        }
+
+        $followUp = is_array($old['follow_up'] ?? null) ? $old['follow_up'] : [];
+        if ($summary !== '') {
+            $followUp['summary'] = $summary;
+        }
+        if ($request->hasFile('follow_up_file')) {
+            $file = $request->file('follow_up_file');
+            $followUp['attachment'] = [
+                'name' => $file->getClientOriginalName(),
+                'path' => $file->store('complaints/'.$recordKey.'/tindak-lanjut', 'local'),
+                'mime' => $file->getMimeType(),
+                'size' => $file->getSize(),
+            ];
+        }
+        $followUp['updated_at'] = now()->toIso8601String();
+        $followUp['by'] = $request->user()->name;
+        $old['follow_up'] = $followUp;
+
+        return $old;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array{0: array<string, mixed>, 1: ?string}
+     */
+    private function applyDocumentSave(Request $request, ?object $record, string $id, array $payload, ?string $filePath): array
+    {
+        if (! $record && DB::table('dashboard_records')->where('collection', 'documents')->count() >= 100) {
+            throw ValidationException::withMessages(['file' => 'Kapasitas maksimal 100 dokumen.']);
+        }
+        if (! $record && ! $request->hasFile('file')) {
+            throw ValidationException::withMessages(['file' => 'Dokumen PDF wajib diunggah.']);
+        }
+        if ($request->hasFile('file')) {
+            $filePath = $request->file('file')->store('jdih', 'local');
+            $payload['filename'] = $request->file('file')->getClientOriginalName();
+        }
+        // Metadata or file changes must not leave an older indexed version publicly retrievable.
+        $payload['status'] = 'Menunggu';
+        $payload['extraction'] = 'Menunggu';
+
+        return [$payload, $filePath];
     }
 
     private function saveAccount(Request $request)

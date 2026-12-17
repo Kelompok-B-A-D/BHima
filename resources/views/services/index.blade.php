@@ -50,12 +50,12 @@
         </div>
     </form>
 
-    <p class="muted service-results-summary" role="status">
+    <output class="muted service-results-summary" style="display:block">
         <strong>{{ $records->total() }} informasi ditemukan.</strong>
         @foreach (collect($filters)->filter() as $name => $value)
             <span class="badge info">{{ ['q' => 'Pencarian', 'category' => 'Kategori', 'agency' => 'Instansi', 'type' => 'Jenis', 'status' => 'Status'][$name] }}: {{ $value }}</span>
         @endforeach
-    </p>
+    </output>
 
     <section class="panel table-panel">
         <div class="table-scroll">
@@ -178,14 +178,14 @@
             </div>
 
             <div class="flex flex-col min-[768px]:flex-row items-stretch min-[768px]:items-center justify-between gap-3 pt-1">
-                <p class="text-xs min-[641px]:text-sm text-[#4A5366] font-semibold flex flex-wrap items-center gap-2" role="status">
+                <output class="text-xs min-[641px]:text-sm text-[#4A5366] font-semibold flex flex-wrap items-center gap-2">
                     <span class="text-[#0B1020] font-bold">{{ $records->total() }} informasi ditemukan.</span>
                     @foreach (collect($filters)->filter() as $name => $value)
                         <span class="px-3 py-1 rounded-full bg-[#E6F0FC] text-[#005EB8] border border-[#BFD7F5] text-xs font-bold">
                             {{ ['q' => 'Pencarian', 'category' => 'Kategori', 'agency' => 'Instansi', 'type' => 'Jenis', 'status' => 'Status'][$name] }}: {{ $value }}
                         </span>
                     @endforeach
-                </p>
+                </output>
 
                 <div class="flex flex-col min-[481px]:flex-row items-stretch min-[481px]:items-center gap-2.5 shrink-0">
                     <a

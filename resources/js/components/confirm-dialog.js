@@ -33,23 +33,21 @@ export function supportsTopLayerExit() {
 }
 
 export async function closeTopLayer(dialog, returnValue) {
-    if (!dialog || !dialog.open) return;
+    if (!dialog?.open) return;
 
-    if (!supportsTopLayerExit()) {
-        if (!dialog.hasAttribute('data-closing')) {
-            dialog.setAttribute('data-closing', '');
-            const animations = typeof dialog.getAnimations === 'function'
-                ? dialog.getAnimations({ subtree: true })
-                : [];
-            if (animations.length > 0) {
-                await Promise.race([
-                    Promise.allSettled(animations.map((a) => a.finished)),
-                    new Promise((resolve) => setTimeout(resolve, 450)),
-                ]);
-            }
-            if (!dialog.hasAttribute('data-closing')) return;
-            dialog.removeAttribute('data-closing');
+    if (!supportsTopLayerExit() && !('closing' in dialog.dataset)) {
+        dialog.dataset.closing = '';
+        const animations = typeof dialog.getAnimations === 'function'
+            ? dialog.getAnimations({ subtree: true })
+            : [];
+        if (animations.length > 0) {
+            await Promise.race([
+                Promise.allSettled(animations.map((a) => a.finished)),
+                new Promise((resolve) => setTimeout(resolve, 450)),
+            ]);
         }
+        if (!('closing' in dialog.dataset)) return;
+        delete dialog.dataset.closing;
     }
 
     if (returnValue !== undefined) {
@@ -69,11 +67,7 @@ function isPointerOutsideDialog(event, dialog) {
     );
 }
 
-export function enhanceModalDialog(dialog) {
-    if (!dialog || dialog.dataset.bhimaDialogReady === '1') return;
-    dialog.dataset.bhimaDialogReady = '1';
-
-    // 1. Intercept Esc / close-request when top-layer exit fallback is needed so exit animates cleanly.
+function bindCloseExitFallbacks(dialog) {
     dialog.addEventListener('cancel', (event) => {
         if (!supportsTopLayerExit()) {
             event.preventDefault();
@@ -81,7 +75,6 @@ export function enhanceModalDialog(dialog) {
         }
     });
 
-    // 2. Intercept <form method="dialog"> submit only when browser lacks native top-layer exit animation.
     dialog.addEventListener('submit', (event) => {
         const form = event.target;
         if (!(form instanceof HTMLFormElement) || form.getAttribute('method')?.toLowerCase() !== 'dialog') {
@@ -93,27 +86,36 @@ export function enhanceModalDialog(dialog) {
             closeTopLayer(dialog, submitterValue);
         }
     });
+}
 
-    // 3. Safari fallback for declarative light-dismiss `closedby="any"`.
-    // Requires BOTH pointerdown and pointerup outside the dialog box so text-selection drags never dismiss.
-    if (!('closedBy' in HTMLDialogElement.prototype)) {
-        let pressedOutside = false;
-        dialog.addEventListener('pointerdown', (event) => {
-            if (dialog.getAttribute('closedby') !== 'any') return;
-            pressedOutside = isPointerOutsideDialog(event, dialog);
-        });
-        dialog.addEventListener('pointerup', (event) => {
-            if (dialog.getAttribute('closedby') !== 'any') return;
-            if (pressedOutside && isPointerOutsideDialog(event, dialog)) {
-                closeTopLayer(dialog, '');
-            }
-            pressedOutside = false;
-        });
+function bindLightDismissFallback(dialog) {
+    if ('closedBy' in HTMLDialogElement.prototype) {
+        return;
     }
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', (event) => {
+        if (dialog.getAttribute('closedby') !== 'any') return;
+        pressedOutside = isPointerOutsideDialog(event, dialog);
+    });
+    dialog.addEventListener('pointerup', (event) => {
+        if (dialog.getAttribute('closedby') !== 'any') return;
+        if (pressedOutside && isPointerOutsideDialog(event, dialog)) {
+            closeTopLayer(dialog, '');
+        }
+        pressedOutside = false;
+    });
+}
 
-    // 4. Reset returnValue on close so stale button values never leak on subsequent Esc/dismiss.
+export function enhanceModalDialog(dialog) {
+    if (!dialog || dialog.dataset.bhimaDialogReady === '1') return;
+    dialog.dataset.bhimaDialogReady = '1';
+
+    bindCloseExitFallbacks(dialog);
+    bindLightDismissFallback(dialog);
+
+    // Reset returnValue on close so stale button values never leak on subsequent Esc/dismiss.
     dialog.addEventListener('close', () => {
-        dialog.removeAttribute('data-closing');
+        delete dialog.dataset.closing;
         const chosen = dialog.returnValue || '';
         dialog.returnValue = '';
 
@@ -124,6 +126,27 @@ export function enhanceModalDialog(dialog) {
             })
         );
     });
+}
+
+function executeInvokerCommand(target, command) {
+    if (command === 'show-modal' && !target.open) {
+        target.showModal();
+        return;
+    }
+    if (!target.open) return;
+    if (command === 'close') {
+        closeTopLayer(target, '');
+        return;
+    }
+    if (command !== 'request-close') return;
+    if (typeof target.requestClose === 'function') {
+        target.requestClose();
+        return;
+    }
+    const cancelEvent = new Event('cancel', { cancelable: true });
+    if (target.dispatchEvent(cancelEvent)) {
+        closeTopLayer(target, '');
+    }
 }
 
 let invokerFallbackInitialized = false;
@@ -146,21 +169,8 @@ export function initInvokerCommandsFallback() {
         if (!targetId || !command) return;
 
         const target = document.getElementById(targetId);
-        if (!(target instanceof HTMLDialogElement)) return;
-
-        if (command === 'show-modal' && !target.open) {
-            target.showModal();
-        } else if (command === 'close' && target.open) {
-            closeTopLayer(target, '');
-        } else if (command === 'request-close' && target.open) {
-            if (typeof target.requestClose === 'function') {
-                target.requestClose();
-            } else {
-                const cancelEvent = new Event('cancel', { cancelable: true });
-                if (target.dispatchEvent(cancelEvent)) {
-                    closeTopLayer(target, '');
-                }
-            }
+        if (target instanceof HTMLDialogElement) {
+            executeInvokerCommand(target, command);
         }
     });
 }
