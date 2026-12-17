@@ -98,55 +98,106 @@ class JdihCatalogService
     private function documents(): Collection
     {
         $manifest = $this->manifestService->loadAll();
-        $records = DB::table('dashboard_records')
+        $records = $this->dashboardRecordsByKey();
+
+        return $this->jdihChunksByDocument()
+            ->map(fn (Collection $chunks, string $key): array => $this->catalogDocument(
+                $key,
+                $chunks,
+                $records->get($key),
+                $manifest[$key] ?? [],
+            ))
+            ->sort(fn (array $a, array $b): int => $this->compareDocuments($a, $b))
+            ->values();
+    }
+
+    /** @return Collection<string, object> */
+    private function dashboardRecordsByKey(): Collection
+    {
+        return DB::table('dashboard_records')
             ->where('collection', 'documents')
             ->get()
             ->keyBy(fn (object $record) => strtoupper((string) $record->record_key));
-        $chunksByDocument = DB::table('knowledge_chunks')
+    }
+
+    /** @return Collection<string, Collection<int, object>> */
+    private function jdihChunksByDocument(): Collection
+    {
+        return DB::table('knowledge_chunks')
             ->where('category', 'JDIH')
             ->orderBy('chunk_index')
             ->get()
             ->groupBy(fn (object $chunk) => strtoupper((string) $chunk->document_key));
+    }
 
-        return $chunksByDocument->map(function (Collection $chunks, string $key) use ($records, $manifest): array {
-            $record = $records->get($key);
-            $decodedPayload = json_decode((string) $record?->payload, true);
-            $payload = is_array($decodedPayload) ? $decodedPayload : [];
-            $first = $chunks->first();
-            $entry = $manifest[$key] ?? [];
-            $number = $payload['number'] ?? $first?->document_number ?? '-';
-            if (($number === '-' || trim((string) $number) === '') && $entry !== []) {
-                $number = $this->manifestService->formatDocumentNumber($entry);
-            }
-            $filePath = trim((string) ($record?->file_path ?? ''));
-            $safeFilePath = $filePath !== ''
-                && ! Str::contains($filePath, ['..', '\\'])
-                && Str::startsWith($filePath, 'jdih/')
-                && Storage::disk('local')->exists($filePath);
+    /**
+     * @param  Collection<int, object>  $chunks
+     * @param  array<string, mixed>  $entry
+     * @return array<string, mixed>
+     */
+    private function catalogDocument(string $key, Collection $chunks, ?object $record, array $entry): array
+    {
+        $decodedPayload = json_decode((string) $record?->payload, true);
+        $payload = is_array($decodedPayload) ? $decodedPayload : [];
+        $first = $chunks->first();
+        $filePath = $this->availablePdfPath($record);
 
-            return [
-                'key' => $key,
-                'title' => $payload['title'] ?? $entry['judul'] ?? $first?->document_name ?? $key,
-                'type' => $payload['type'] ?? $entry['jenis'] ?? $first?->document_type ?? 'Peraturan',
-                'number' => $number,
-                'year' => (int) ($payload['year'] ?? $entry['tahun'] ?? $first?->document_year ?? 0),
-                'category' => 'JDIH',
-                'topic' => $payload['topic'] ?? $payload['category'] ?? $entry['kategori'] ?? $first?->topic ?? 'Umum',
-                'summary' => $payload['summary'] ?? Str::limit((string) $first?->content, 280),
-                'updated' => $payload['updated'] ?? $entry['tanggal_verifikasi'] ?? null,
-                'status_berlaku' => $payload['status_berlaku'] ?? $entry['status'] ?? $first?->status_berlaku ?? 'berlaku',
-                'diubah_oleh' => $payload['diubah_oleh'] ?? $entry['diubah_oleh'] ?? $first?->diubah_oleh ?? null,
-                'dicabut_oleh' => $payload['dicabut_oleh'] ?? $entry['dicabut_oleh'] ?? $first?->dicabut_oleh ?? null,
-                'source_page_url' => $this->safeExternalUrl($payload['source_page_url'] ?? $entry['url_halaman'] ?? $first?->source_page_url ?? null),
-                'chunk_count' => $chunks->count(),
-                'has_pdf' => $safeFilePath,
-                'file_path' => $safeFilePath ? $filePath : null,
-                'searchable_content' => $chunks->pluck('content')->implode(' '),
-            ];
-        })->sort(function (array $a, array $b): int {
-            return [$a['status_berlaku'] === 'dicabut' ? 1 : 0, -$a['year'], $a['title']]
-                <=> [$b['status_berlaku'] === 'dicabut' ? 1 : 0, -$b['year'], $b['title']];
-        })->values();
+        return [
+            'key' => $key,
+            'title' => $payload['title'] ?? $entry['judul'] ?? $first?->document_name ?? $key,
+            'type' => $payload['type'] ?? $entry['jenis'] ?? $first?->document_type ?? 'Peraturan',
+            'number' => $this->documentNumber($payload, $first, $entry),
+            'year' => (int) ($payload['year'] ?? $entry['tahun'] ?? $first?->document_year ?? 0),
+            'category' => 'JDIH',
+            'topic' => $payload['topic'] ?? $payload['category'] ?? $entry['kategori'] ?? $first?->topic ?? 'Umum',
+            'summary' => $payload['summary'] ?? Str::limit((string) $first?->content, 280),
+            'updated' => $payload['updated'] ?? $entry['tanggal_verifikasi'] ?? null,
+            'status_berlaku' => $payload['status_berlaku'] ?? $entry['status'] ?? $first?->status_berlaku ?? 'berlaku',
+            'diubah_oleh' => $payload['diubah_oleh'] ?? $entry['diubah_oleh'] ?? $first?->diubah_oleh ?? null,
+            'dicabut_oleh' => $payload['dicabut_oleh'] ?? $entry['dicabut_oleh'] ?? $first?->dicabut_oleh ?? null,
+            'source_page_url' => $this->safeExternalUrl($payload['source_page_url'] ?? $entry['url_halaman'] ?? $first?->source_page_url ?? null),
+            'chunk_count' => $chunks->count(),
+            'has_pdf' => $filePath !== null,
+            'file_path' => $filePath,
+            'searchable_content' => $chunks->pluck('content')->implode(' '),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @param  array<string, mixed>  $entry
+     */
+    private function documentNumber(array $payload, ?object $first, array $entry): mixed
+    {
+        $number = $payload['number'] ?? $first?->document_number ?? '-';
+        if (($number === '-' || trim((string) $number) === '') && $entry !== []) {
+            return $this->manifestService->formatDocumentNumber($entry);
+        }
+
+        return $number;
+    }
+
+    private function availablePdfPath(?object $record): ?string
+    {
+        $filePath = trim((string) ($record?->file_path ?? ''));
+        if ($filePath === ''
+            || Str::contains($filePath, ['..', '\\'])
+            || ! Str::startsWith($filePath, 'jdih/')
+            || ! Storage::disk('local')->exists($filePath)) {
+            return null;
+        }
+
+        return $filePath;
+    }
+
+    /**
+     * @param  array<string, mixed>  $a
+     * @param  array<string, mixed>  $b
+     */
+    private function compareDocuments(array $a, array $b): int
+    {
+        return [$a['status_berlaku'] === 'dicabut' ? 1 : 0, -$a['year'], $a['title']]
+            <=> [$b['status_berlaku'] === 'dicabut' ? 1 : 0, -$b['year'], $b['title']];
     }
 
     /** @param array<string, mixed> $document */

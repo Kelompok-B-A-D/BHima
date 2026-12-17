@@ -95,6 +95,7 @@ class ComplaintService
         return DB::transaction(function () use ($input, $files, $prefill) {
             // Samakan dengan kunci yang dipakai dashboard supaya dua pengaduan tidak mendapat nomor sama
             DB::table('users')->orderBy('id')->lockForUpdate()->get(['id']);
+
             $ticket = $this->newTicket();
             $now = now();
             $attachments = $this->storeUploadedFiles($ticket, $files);
@@ -327,6 +328,7 @@ class ComplaintService
             'category' => $p['category'] ?? null,
             'date' => $this->formatTrackDate($p['date'] ?? null),
             'agency' => $p['agency'] ?? null,
+            'evaluation' => $p['evaluation'] ?? null,
             'history' => $this->formatTrackHistory($p['history'] ?? []),
             'rejection_reason' => $p['rejection_reason'] ?? null,
             'requested_documents' => array_values(array_filter(
@@ -403,5 +405,52 @@ class ComplaintService
             'summary' => $followUp['summary'],
             'updated_at' => $this->formatTrackDate($followUp['updated_at'] ?? null, true),
         ];
+    }
+
+    public function evaluate(string $ticket, int $rating, ?string $comment): string
+    {
+        return DB::transaction(function () use ($ticket, $rating, $comment) {
+            $record = DB::table('dashboard_records')
+                ->where('collection', 'complaints')
+                ->where('record_key', $ticket)
+                ->lockForUpdate()
+                ->first();
+
+            $decoded = json_decode((string) $record?->payload, true);
+            $payload = is_array($decoded) ? $decoded : [];
+            $rejection = $this->resolveEvaluationRejection($record, $payload);
+            if ($rejection !== null) {
+                return $rejection;
+            }
+
+            $clean = trim(strip_tags((string) $comment));
+            $payload['evaluation'] = [
+                'rating' => $rating,
+                'comment' => $clean !== '' ? Str::limit($clean, 1000, '') : null,
+                'date' => now()->toIso8601String(),
+            ];
+
+            DB::table('dashboard_records')
+                ->where('collection', 'complaints')
+                ->where('record_key', $ticket)
+                ->update(['payload' => json_encode($payload, JSON_UNESCAPED_UNICODE), 'updated_at' => now()]);
+
+            return 'ok';
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function resolveEvaluationRejection(?object $record, array $payload): ?string
+    {
+        if (! $record) {
+            return 'not_found';
+        }
+        if (($payload['status'] ?? '') !== 'Selesai') {
+            return 'not_done';
+        }
+
+        return ! empty($payload['evaluation']) ? 'already' : null;
     }
 }

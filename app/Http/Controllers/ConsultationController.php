@@ -11,6 +11,7 @@ use App\Services\LegalIngestionService;
 use App\Services\LegalRetrievalService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -383,7 +384,7 @@ class ConsultationController extends Controller
     }
 
     /**
-     * @param  array{session_uuid: string, fingerprint: string, chronology: string, result: array<string, mixed>, legal_analysis: array<string, mixed>, has_analysis_column: bool, now: \Illuminate\Support\Carbon}  $turn
+     * @param  array{session_uuid: string, fingerprint: string, chronology: string, result: array<string, mixed>, legal_analysis: array<string, mixed>, has_analysis_column: bool, now: Carbon}  $turn
      * @return array{user_id: int, assistant_id: int}
      */
     private function persistConsultationTurn(array $turn): array
@@ -426,7 +427,7 @@ class ConsultationController extends Controller
     }
 
     /**
-     * @param  array{session_uuid: string, fingerprint: string, chronology: string, now: \Illuminate\Support\Carbon}  $turn
+     * @param  array{session_uuid: string, fingerprint: string, chronology: string, now: Carbon}  $turn
      */
     private function resolveOrCreateSessionId(array $turn): int
     {

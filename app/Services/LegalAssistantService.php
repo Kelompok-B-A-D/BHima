@@ -794,6 +794,7 @@ class LegalAssistantService
             $sop['source_url']
         );
     }
+
     /**
      * Tambahkan penjelasan singkat istilah hukum agar mudah dipahami warga awam.
      */

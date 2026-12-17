@@ -138,4 +138,3 @@ class TestRagScenarios extends Command
             && str_contains((string) $result['answer'], 'tidak berwenang memberikan vonis');
     }
 }
-
