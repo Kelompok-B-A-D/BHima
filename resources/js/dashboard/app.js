@@ -1,4 +1,5 @@
 import { statuses, categories } from './data';
+import { getBudgetPageData } from './budget-view';
 import { createDemoService, createApiService } from './service';
 import '../../css/budget-comparison.css';
 import {
@@ -533,14 +534,6 @@ const MANAGEMENT_SETTINGS = {
         row: (r) =>
             `<td><strong>${e(r.name)}</strong><small>${e(r.email)}</small></td><td>${e(r.role)}</td><td>${badge(r.status)}</td><td>${date(r.created)}</td>`,
     },
-    budgets: {
-        title: 'Rincian anggaran',
-        fields: ['Bidang kegiatan', 'Tahun', 'Pagu', 'Realisasi', 'Penyerapan', 'Aksi'],
-        row: (r) => {
-            const pct = r.allocation ? Math.round((r.realized / r.allocation) * 100) : 0;
-            return `<td><strong>${e(r.title)}</strong></td><td>${e(r.year)}</td><td>${currency(r.allocation)}</td><td>${currency(r.realized)}</td><td>${pct}%</td>`;
-        },
-    },
 };
 
 function matchesComplaintFilter(record, filters, admin, demo) {
@@ -599,15 +592,6 @@ function renderCollectionHeaderExtras(collection, data, filters) {
             })
             .join('');
         return `<div class="stats four">${docMetrics}</div><div class="notice"><strong>${data.documents.length}/100 dokumen</strong> · Unggah PDF maksimal 10 MB, lalu pilih <strong>Proses indeks</strong>. Dokumen scan atau PDF tanpa teks akan ditandai gagal untuk ditinjau; OCR belum diaktifkan.</div>`;
-    }
-    if (collection === 'budgets') {
-        const totalPagu = data.budgets.reduce((a, r) => a + Number(r.allocation), 0);
-        const totalRealized = data.budgets.reduce((a, r) => a + Number(r.realized), 0);
-        const chartItems = data.budgets.map((r) => ({
-            label: `${r.title} (${r.year})`,
-            value: Number(r.realized),
-        }));
-        return `<div class="stats three">${stat('Total pagu', currency(totalPagu), '◈')}${stat('Total realisasi', currency(totalRealized), '✓')}${stat('Bidang kegiatan', data.budgets.length, '▦')}</div>${bars('Realisasi per bidang', chartItems, { money: true })}`;
     }
     return '';
 }
@@ -891,7 +875,7 @@ async function initialize(rootEl) {
         const endItem = Math.min(currentPage * pageSize, total);
         const prevDisabled = currentPage <= 1 ? 'disabled' : '';
         const nextDisabled = currentPage >= pages ? 'disabled' : '';
-        return `<div class="pagination"><span>Menampilkan ${startItem}–${endItem} dari ${total} data</span><div><button data-page="${currentPage - 1}" ${prevDisabled}>← Sebelumnya</button><span>${currentPage} / ${pages}</span><button data-page="${currentPage + 1}" ${nextDisabled}>Berikutnya →</button></div></div>`;
+        return `<div class="pagination"><span>Menampilkan ${startItem}–${endItem} dari ${total} data</span><div><button data-page="${currentPage - 1}" data-page-control="previous" ${prevDisabled}>← Sebelumnya</button><span aria-current="page">${currentPage} / ${pages}</span><button data-page="${currentPage + 1}" data-page-control="next" ${nextDisabled}>Berikutnya →</button></div></div>`;
     }
 
     function renderComplaintRowsHtml(rows) {
@@ -1044,10 +1028,7 @@ async function initialize(rootEl) {
         const addDisabled =
             collection === 'documents' && data.documents.length >= 100 ? 'disabled' : '';
         const addLabel = ADD_BUTTON_LABELS[collection] || 'Tambah data';
-        const filterControl =
-            collection !== 'budgets'
-                ? toolbar(collection)
-                : `<label class="search-field"><input type="search" data-filter="search" placeholder="Cari bidang atau tahun…" aria-label="Cari anggaran" value="${e(filters.search)}"></label>`;
+        const filterControl = toolbar(collection);
 
         const headCells = cfg.fields.map((f) => `<th>${f}</th>`).join('');
         const bodyRows = rows
@@ -1064,18 +1045,9 @@ async function initialize(rootEl) {
     }
 
     function budgetManagement() {
-        const needle = filters.search.toLowerCase();
-        const all = data.budgets.filter((r) => {
-            const searchMatch =
-                !filters.search ||
-                [r.title, String(r.year)].some((v) => v.toLowerCase().includes(needle));
-            const yearMatch = !filters.year || String(r.year) === filters.year;
-            return searchMatch && yearMatch;
-        });
-        currentPage = Math.min(currentPage, Math.max(1, Math.ceil(all.length / pageSize)));
-        const rows = all.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-        const allocation = all.reduce((total, record) => total + Number(record.allocation), 0);
-        const realized = all.reduce((total, record) => total + Number(record.realized), 0);
+        const budgetPage = getBudgetPageData(data.budgets, filters, currentPage, pageSize);
+        const { all, rows, pageCount, allocation, realized, maximumValue } = budgetPage;
+        currentPage = budgetPage.currentPage;
         const remaining = allocation - realized;
         const absorption = allocation ? Math.round((realized / allocation) * 100) : 0;
         const years = [...new Set(data.budgets.map((record) => String(record.year)))].sort(
@@ -1094,7 +1066,7 @@ async function initialize(rootEl) {
                 const pct = record.allocation
                     ? Math.round((record.realized / record.allocation) * 100)
                     : 0;
-                return `<tr><td><strong>${e(record.title)}</strong></td><td>${e(record.year)}</td><td>${currency(record.allocation)}</td><td>${currency(record.realized)}</td><td>${pct}%</td><td class="actions"><button class="text-button" data-edit="budgets" data-id="${e(record.id)}">Edit</button><button class="text-button danger-text" data-delete="budgets" data-id="${e(record.id)}">Hapus</button></td></tr>`;
+                return `<tr><th scope="row"><strong>${e(record.title)}</strong></th><td>${e(record.year)}</td><td>${currency(record.allocation)}</td><td>${currency(record.realized)}</td><td>${pct}%</td><td class="actions"><button class="text-button" data-edit="budgets" data-id="${e(record.id)}" aria-label="Edit anggaran ${e(record.title)} (${e(record.year)})">Edit</button><button class="text-button danger-text" data-delete="budgets" data-id="${e(record.id)}" aria-label="Hapus anggaran ${e(record.title)} (${e(record.year)})">Hapus</button></td></tr>`;
             })
             .join('');
 
@@ -1104,18 +1076,19 @@ async function initialize(rootEl) {
             stat('Sisa anggaran', currency(remaining), '◈', 'Pagu dikurangi realisasi') +
             stat('Penyerapan', `${absorption}%`, '▦', 'Realisasi dari pagu');
         const chartHtml = budgetComparison(
-            'Pagu dan realisasi per bidang',
-            all.map((record) => ({
+            `Pagu dan realisasi per bidang — halaman ${currentPage} dari ${pageCount}`,
+            rows.map((record) => ({
                 label: `${record.title} (${record.year})`,
                 allocation: Number(record.allocation),
                 realized: Number(record.realized),
-            }))
+            })),
+            { maximumValue }
         );
         const bodyHtml = rows.length
-            ? `<div class="table-scroll"><table><thead><tr><th>Bidang kegiatan</th><th>Tahun</th><th>Pagu</th><th>Realisasi</th><th>Penyerapan</th><th>Aksi</th></tr></thead><tbody>${tableRows}</tbody></table></div>`
+            ? `<div class="table-scroll" tabindex="0" role="region" aria-labelledby="budget-table-title"><table><caption class="budget-table-caption">Rincian anggaran pada halaman tabel saat ini.</caption><thead><tr><th scope="col">Bidang kegiatan</th><th scope="col">Tahun</th><th scope="col">Pagu</th><th scope="col">Realisasi</th><th scope="col">Penyerapan</th><th scope="col">Aksi</th></tr></thead><tbody>${tableRows}</tbody></table></div>`
             : empty('Belum ada data yang cocok', 'Coba ubah tahun anggaran atau pencarian Anda.');
 
-        return `<div class="stats four">${statsHtml}</div>${chartHtml}<section class="panel table-panel"><div class="panel-heading"><div><h2>Rincian anggaran</h2><p class="muted">${all.length} data pada filter</p></div><button class="primary" data-add="budgets">＋ Tambah data</button></div><div class="table-toolbar"><label>Tahun anggaran<select data-filter="year" aria-label="Filter tahun anggaran">${yearOptions}</select></label><label class="search-field"><span>Cari anggaran</span><input type="search" data-filter="search" placeholder="Cari bidang kegiatan…" aria-label="Cari anggaran" value="${e(filters.search)}"></label></div>${bodyHtml}${pagination(all.length)}</section>`;
+        return `<div class="stats four">${statsHtml}</div>${chartHtml}<section class="panel table-panel"><div class="panel-heading"><div><h2 id="budget-table-title">Rincian anggaran</h2><p class="muted">${all.length} data pada filter</p></div><button class="primary" data-add="budgets">＋ Tambah data</button></div><div class="table-toolbar"><label>Tahun anggaran<select data-filter="year" aria-label="Filter tahun anggaran">${yearOptions}</select></label><label class="search-field"><span>Cari anggaran</span><input type="search" data-filter="search" placeholder="Cari bidang kegiatan…" aria-label="Cari anggaran" value="${e(filters.search)}"></label></div>${bodyHtml}${pagination(all.length)}</section>`;
     }
 
     function renderDashboardHome() {
@@ -1200,8 +1173,13 @@ async function initialize(rootEl) {
 
         content.querySelectorAll('[data-page]').forEach((el) => {
             el.onclick = () => {
+                const direction = el.dataset.pageControl;
                 currentPage = Number(el.dataset.page);
                 render();
+                const focusTarget =
+                    content.querySelector(`[data-page-control="${direction}"]:not(:disabled)`) ||
+                    content.querySelector('[data-page-control]:not(:disabled)');
+                focusTarget?.focus();
             };
         });
 
