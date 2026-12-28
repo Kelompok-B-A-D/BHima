@@ -28,6 +28,19 @@ class DashboardDataController extends Controller
             $result[$record->collection][] = json_decode($record->payload, true);
         }
         if ($admin) {
+            $result['budgets'] = DB::table('dashboard_budgets')
+                ->orderByDesc('year')
+                ->orderBy('title')
+                ->get()
+                ->map(fn ($budget) => [
+                    'id' => $budget->record_key,
+                    'title' => $budget->title,
+                    'year' => (int) $budget->year,
+                    'allocation' => (float) $budget->allocation,
+                    'realized' => (float) $budget->realized,
+                    'updated' => substr($budget->updated_at, 0, 10),
+                ])
+                ->all();
             $result['accounts'] = User::all()->map(fn ($u) => ['id' => (string) $u->id, 'name' => $u->name, 'email' => $u->email, 'role' => $u->role, 'status' => $u->is_active ? 'Aktif' : 'Nonaktif', 'created' => $u->created_at->toDateString()])->all();
             $result['llm_quota'] = $quotaService->status();
         }
@@ -41,23 +54,20 @@ class DashboardDataController extends Controller
         abort_unless(in_array($collection, self::COLLECTIONS, true), 404);
         $admin = $request->user()->role === 'admin';
         abort_unless($admin || $collection === 'complaints', 403);
+        if ($collection === 'budgets') {
+            return $this->saveBudget($request);
+        }
         if ($collection === 'accounts') {
             return $this->saveAccount($request);
         }
         $base = $request->validate(['id' => 'required|string|max:80|regex:/^[A-Za-z0-9_-]+$/']);
         $input = $request->validate($this->saveRules($collection));
-        if ($collection === 'budgets') {
-            $input['title'] = trim($input['title']);
-        }
         DB::transaction(function () use ($request, $collection, $base, $input, $admin) {
             // A user row lock serializes capacity checks and per-record changes for this internal workspace.
             DB::table('users')->orderBy('id')->lockForUpdate()->get(['id']);
             $record = DB::table('dashboard_records')->where('collection', $collection)->where('record_key', $base['id'])->lockForUpdate()->first();
             $old = $record ? json_decode($record->payload, true) : [];
             $assigned = $record?->assigned_to;
-            if ($collection === 'budgets') {
-                $this->assertUniqueBudget($base['id'], $input);
-            }
             if ($collection === 'complaints') {
                 [$payload, $assigned] = $this->applyComplaintSave($request, $base['id'], $input, $old, $record, $assigned, $admin);
             } else {
@@ -77,6 +87,60 @@ class DashboardDataController extends Controller
         return response()->json(['message' => 'Perubahan tersimpan.']);
     }
 
+    private function saveBudget(Request $request)
+    {
+        $base = $request->validate(['id' => 'required|string|max:80|regex:/^[A-Za-z0-9_-]+$/']);
+        $input = $request->validate([
+            'title' => 'required|string|max:200',
+            'year' => 'required|integer|min:1900|max:2100',
+            'allocation' => 'required|integer|min:0|max:999999999999',
+            'realized' => 'required|integer|min:0|max:999999999999|lte:allocation',
+        ]);
+        $input['title'] = trim($input['title']);
+        $titleKey = hash('sha256', $this->normalizedBudgetTitle($input['title']));
+
+        DB::transaction(function () use ($request, $base, $input, $titleKey) {
+            $record = DB::table('dashboard_budgets')
+                ->where('record_key', $base['id'])
+                ->lockForUpdate()
+                ->first();
+            $duplicate = DB::table('dashboard_budgets')
+                ->where('year', $input['year'])
+                ->where('title_key', $titleKey)
+                ->where('record_key', '!=', $base['id'])
+                ->exists();
+
+            if ($duplicate) {
+                throw ValidationException::withMessages([
+                    'title' => 'Bidang kegiatan sudah memiliki anggaran untuk tahun tersebut.',
+                ]);
+            }
+
+            $values = [
+                'title' => $input['title'],
+                'title_key' => $titleKey,
+                'year' => $input['year'],
+                'allocation' => $input['allocation'],
+                'realized' => $input['realized'],
+                'updated_at' => now(),
+            ];
+
+            if ($record) {
+                DB::table('dashboard_budgets')->where('record_key', $base['id'])->update($values);
+            } else {
+                DB::table('dashboard_budgets')->insert([
+                    ...$values,
+                    'record_key' => $base['id'],
+                    'created_at' => now(),
+                ]);
+            }
+
+            $this->audit($request, 'Memperbarui budgets '.$base['id']);
+        });
+
+        return response()->json(['message' => 'Perubahan tersimpan.']);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -85,7 +149,6 @@ class DashboardDataController extends Controller
         return match ($collection) {
             'contents' => ['title' => 'required|string|max:200', 'category' => 'required|in:SOP,Panduan,Pengumuman,Informasi', 'body' => 'required|string|max:50000', 'status' => 'required|in:Draf,Terbit'],
             'documents' => ['title' => 'required|string|max:200', 'number' => 'required|string|max:100', 'year' => 'required|integer|min:1900|max:2100', 'category' => 'required|string|max:100', 'summary' => 'required|string|max:10000', 'file' => 'nullable|file|mimes:pdf|mimetypes:application/pdf|max:10240'],
-            'budgets' => ['title' => 'required|string|max:200', 'year' => 'required|integer|min:1900|max:2100', 'allocation' => 'required|numeric|min:0|max:999999999999', 'realized' => 'required|numeric|min:0|lte:allocation'],
             'complaints' => [
                 'action' => 'required|in:verify,complete,reject,dispatch,status,note,assign',
                 'note' => 'required|string|min:5|max:5000',
@@ -97,31 +160,6 @@ class DashboardDataController extends Controller
                 'follow_up_file' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
             ],
         };
-    }
-
-    /**
-     * @param  array<string, mixed>  $input
-     */
-    private function assertUniqueBudget(string $recordKey, array $input): void
-    {
-        $title = $this->normalizedBudgetTitle($input['title']);
-        $duplicate = DB::table('dashboard_records')
-            ->where('collection', 'budgets')
-            ->where('record_key', '!=', $recordKey)
-            ->lockForUpdate()
-            ->get(['payload'])
-            ->first(function ($budget) use ($input, $title) {
-                $payload = json_decode($budget->payload, true);
-
-                return (int) ($payload['year'] ?? 0) === (int) $input['year']
-                    && $this->normalizedBudgetTitle((string) ($payload['title'] ?? '')) === $title;
-            });
-
-        if ($duplicate) {
-            throw ValidationException::withMessages([
-                'title' => 'Bidang kegiatan sudah memiliki anggaran untuk tahun tersebut.',
-            ]);
-        }
     }
 
     /**
@@ -351,7 +389,9 @@ class DashboardDataController extends Controller
             if ($collection === 'documents') {
                 DB::table('knowledge_chunks')->where('document_key', $key)->delete();
             }
-            $deleted = DB::table('dashboard_records')->where('collection', $collection)->where('record_key', $key)->delete();
+            $deleted = $collection === 'budgets'
+                ? DB::table('dashboard_budgets')->where('record_key', $key)->delete()
+                : DB::table('dashboard_records')->where('collection', $collection)->where('record_key', $key)->delete();
             abort_unless($deleted, 404);
             $this->audit($request, 'Menghapus '.$collection.' '.$key);
         });

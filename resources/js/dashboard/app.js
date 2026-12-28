@@ -672,8 +672,8 @@ function buildEditorFormMarkup(collection, record, demo) {
     return (
         renderField('Bidang kegiatan', 'title', r.title, 'text', 'required maxlength="200"') +
         renderField('Tahun anggaran', 'year', r.year || currentYear, 'number', 'required min="1900" max="2100"') +
-        renderField('Pagu anggaran (Rp)', 'allocation', r.allocation ?? '', 'number', 'required min="0" max="999999999999"') +
-        renderField('Realisasi (Rp)', 'realized', r.realized ?? '', 'number', 'required min="0" max="999999999999"')
+        renderField('Pagu anggaran (Rp)', 'allocation', r.allocation ?? '', 'number', 'required min="0" max="999999999999" step="1" inputmode="numeric"') +
+        renderField('Realisasi (Rp)', 'realized', r.realized ?? '', 'number', 'required min="0" max="999999999999" step="1" inputmode="numeric"')
     );
 }
 
@@ -706,9 +706,23 @@ function validateAndNormalizeEditorPayload(collection, value, record, data, demo
 }
 
 function validateBudgetPayload(value, existingRecord, budgets) {
-    if (Number(value.realized) > Number(value.allocation)) {
+    const allocation = Number(value.allocation);
+    const realized = Number(value.realized);
+    if (
+        !Number.isSafeInteger(allocation) ||
+        !Number.isSafeInteger(realized) ||
+        allocation < 0 ||
+        realized < 0 ||
+        allocation > 999999999999 ||
+        realized > 999999999999
+    ) {
+        throw new Error('Pagu dan realisasi harus berupa Rupiah bulat antara 0 dan Rp999.999.999.999.');
+    }
+    if (realized > allocation) {
         throw new Error('Realisasi tidak boleh melebihi pagu anggaran.');
     }
+    value.allocation = allocation;
+    value.realized = realized;
     const targetTitle = normalizeBudgetTitle(value.title);
     const hasDuplicate = budgets.some(
         (item) =>
