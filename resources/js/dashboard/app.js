@@ -1,7 +1,9 @@
 import { statuses, categories } from './data';
 import { getBudgetPageData } from './budget-view';
+import { getSearchTopicTotals, searchTrend } from './search-analytics';
 import { createDemoService, createApiService } from './service';
 import '../../css/budget-comparison.css';
+import '../../css/search-analytics.css';
 import {
     escape as e,
     currency,
@@ -1012,8 +1014,8 @@ async function initialize(rootEl) {
         }));
         const secondaryPanel = admin
             ? bars(
-                  'Tren pencarian informasi',
-                  data.searches.map((s) => ({ label: s.term, value: s.count }))
+                  demo ? 'Contoh topik pencarian' : 'Topik pencarian (30 hari)',
+                  getSearchTopicTotals(data.searches)
               )
             : activityPanel();
         return `${llmQuotaPanel()}<div class="charts-grid">${trend(records)}${bars('Distribusi kategori', categoryData)}</div><div class="charts-grid">${bars('Status pengaduan', statusData)}${secondaryPanel}</div>`;
@@ -1129,12 +1131,12 @@ async function initialize(rootEl) {
         analitik: () => `<section class="panel">${toolbar()}</section>${summary()}${analytics()}`,
         pencarian: () => {
             const searchNotice = demo
-                ? 'Contoh agregat pencarian masyarakat.'
-                : 'Pencatatan kueri portal publik belum tersedia. Tidak ada statistik pencarian yang direkayasa.';
-            return `<div class="notice">${searchNotice}</div>${bars(
-                'Kata kunci yang dicari masyarakat',
-                data.searches.map((s) => ({ label: s.term, value: s.count }))
-            )}`;
+                ? 'Data topik pencarian ini merupakan contoh statis untuk demonstrasi.'
+                : 'Metrik hanya menghitung topik yang berhasil dikenali pada retrieval dengan rujukan relevan. Teks kueri mentah tidak disimpan; pencarian katalog langsung dan agregat lama tanpa tanggal tidak termasuk.';
+            const chart = demo
+                ? bars('Contoh topik pencarian', getSearchTopicTotals(data.searches))
+                : searchTrend(data.searches, data.search_range);
+            return `<div class="notice">${searchNotice}</div>${chart}`;
         },
         'basis-ai': renderKnowledgeBasePanel,
         peran: () => renderRoleMatrixPanel(base),

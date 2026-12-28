@@ -4,7 +4,7 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
-        "test:js": "node --test tests/js/dashboard-budget.test.js",
+        "test:js": "node --test tests/js/dashboard-budget.test.js tests/js/search-analytics.test.js",
         "dev": "vite"
     },
     "devDependencies": {

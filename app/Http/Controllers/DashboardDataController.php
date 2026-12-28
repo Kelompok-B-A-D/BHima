@@ -23,11 +23,28 @@ class DashboardDataController extends Controller
     {
         $admin = $request->user()->role === 'admin';
         $result = array_fill_keys([...self::COLLECTIONS, 'searches', 'activities'], []);
-        $records = DB::table('dashboard_records')->when(! $admin, fn ($q) => $q->where('collection', 'complaints')->where('assigned_to', $request->user()->id))->get();
+        $records = DB::table('dashboard_records')
+            ->when($admin, fn ($q) => $q->where('collection', '!=', 'searches'))
+            ->when(! $admin, fn ($q) => $q->where('collection', 'complaints')->where('assigned_to', $request->user()->id))
+            ->get();
         foreach ($records as $record) {
             $result[$record->collection][] = json_decode($record->payload, true);
         }
         if ($admin) {
+            $searchStart = now()->subDays(29)->toDateString();
+            $searchEnd = now()->toDateString();
+            $result['search_range'] = ['from' => $searchStart, 'through' => $searchEnd];
+            $result['searches'] = DB::table('search_topic_daily_aggregates')
+                ->whereBetween('search_date', [$searchStart, $searchEnd])
+                ->orderBy('search_date')
+                ->orderBy('topic')
+                ->get()
+                ->map(fn ($search) => [
+                    'date' => substr((string) $search->search_date, 0, 10),
+                    'term' => $search->topic,
+                    'count' => (int) $search->count,
+                ])
+                ->all();
             $result['budgets'] = DB::table('dashboard_budgets')
                 ->orderByDesc('year')
                 ->orderBy('title')

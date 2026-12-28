@@ -108,7 +108,8 @@ class LegalRetrievalService
     ];
 
     public function __construct(
-        private readonly EmbeddingService $embeddingService
+        private readonly EmbeddingService $embeddingService,
+        private readonly SearchAnalyticsService $searchAnalyticsService,
     ) {}
 
     /**
@@ -272,7 +273,7 @@ class LegalRetrievalService
         $topScore = ! empty($selected) ? (float) $selected[0]['score'] : 0.0;
 
         if (! empty($selected) && $queryData['topic_hint'] !== null) {
-            $this->recordPublicSearchTerm($queryData['topic_hint']);
+            $this->searchAnalyticsService->recordSuccessfulTopic($queryData['topic_hint']);
         }
 
         return [
@@ -1432,31 +1433,4 @@ class LegalRetrievalService
         return str_starts_with(strtoupper($docKey), 'JDIH-');
     }
 
-    private function recordPublicSearchTerm(string $term): void
-    {
-        try {
-            $key = 'SEARCH-'.strtoupper(preg_replace('/[^A-Za-z0-9]+/', '-', $term) ?? 'UMUM');
-            $existing = DB::table('dashboard_records')
-                ->where('collection', 'searches')
-                ->where('record_key', $key)
-                ->first();
-
-            $count = 1;
-            if ($existing) {
-                $payload = json_decode((string) $existing->payload, true) ?: [];
-                $count = ((int) ($payload['count'] ?? 0)) + 1;
-            }
-
-            DB::table('dashboard_records')->updateOrInsert(
-                ['collection' => 'searches', 'record_key' => $key],
-                [
-                    'payload' => json_encode(['term' => $term, 'count' => $count], JSON_UNESCAPED_UNICODE),
-                    'updated_at' => now(),
-                    'created_at' => $existing?->created_at ?? now(),
-                ]
-            );
-        } catch (\Throwable) {
-            // Pencatatan statistik bersifat non-blocking
-        }
-    }
 }
