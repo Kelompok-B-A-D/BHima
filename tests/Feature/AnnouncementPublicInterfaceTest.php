@@ -242,11 +242,11 @@ class AnnouncementPublicInterfaceTest extends TestCase
             ->assertSee('scroll-mt-24', false)
             ->assertSee('scroll-mt-28', false)
             ->assertSee('Pengumuman Resmi Terbaru')
-            ->assertSee('Referensi Regulasi &amp; Keterbukaan Informasi', false)
+            ->assertSee('Rujukan Regulasi &amp; Pengumuman Resmi', false)
             ->assertSee('Belum ada pengumuman resmi yang sedang tayang')
             ->assertSee(route('announcements.index'), false)
-            ->assertSee('Publikasi Realisasi Dana Desa')
-            ->assertSee('Standar Pelayanan Publik Daerah');
+            ->assertSee('Kawal Anggaran Kelurahan di Wilayah Anda')
+            ->assertSee('Layanan Administrasi Populer');
 
         $admin = $this->makeAdmin();
         $service = app(AnnouncementService::class);
