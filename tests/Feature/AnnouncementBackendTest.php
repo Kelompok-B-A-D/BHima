@@ -11,6 +11,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Mockery;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -408,5 +409,177 @@ class AnnouncementBackendTest extends TestCase
             $this->get('/pengumuman/'.$hidden->slug)->assertNotFound();
             $this->get('/pengumuman/'.$hidden->slug.'/lampiran')->assertNotFound();
         }
+    }
+
+    public function test_update_rejects_emptied_reference_number_for_published_and_scheduled_without_fallback(): void
+    {
+        $now = Carbon::create(2026, 12, 28, 12, 0, 0);
+        Carbon::setTestNow($now);
+        $admin = $this->makeUser('admin');
+        $service = app(AnnouncementService::class);
+
+        $published = $service->create($this->payload([
+            'reference_number' => '777/BHIMA/XII/2026',
+            'status' => Announcement::STATUS_PUBLISHED,
+        ]), $admin);
+
+        $scheduled = $service->create($this->payload([
+            'reference_number' => '778/BHIMA/XII/2026',
+            'status' => Announcement::STATUS_SCHEDULED,
+            'published_at' => $now->copy()->addDay()->toIso8601String(),
+        ]), $admin);
+
+        $this->actingAs($admin);
+
+        foreach (['', '   '] as $blankValue) {
+            $this->putJson(route('admin.announcements.update', $published), $this->payload([
+                'reference_number' => $blankValue,
+                'status' => Announcement::STATUS_PUBLISHED,
+            ]))->assertUnprocessable()->assertJsonValidationErrors('reference_number');
+
+            $this->putJson(route('admin.announcements.update', $scheduled), $this->payload([
+                'reference_number' => $blankValue,
+                'status' => Announcement::STATUS_SCHEDULED,
+                'published_at' => $now->copy()->addDay()->toIso8601String(),
+            ]))->assertUnprocessable()->assertJsonValidationErrors('reference_number');
+        }
+
+        $this->assertSame('777/BHIMA/XII/2026', $published->fresh()->reference_number);
+        $this->assertSame('778/BHIMA/XII/2026', $scheduled->fresh()->reference_number);
+    }
+
+    public function test_patch_status_rejects_illegal_published_to_scheduled_and_past_schedule(): void
+    {
+        $now = Carbon::create(2026, 12, 28, 12, 0, 0);
+        Carbon::setTestNow($now);
+        $admin = $this->makeUser('admin');
+        $service = app(AnnouncementService::class);
+
+        $published = $service->create($this->payload([
+            'reference_number' => '801/BHIMA/XII/2026',
+            'status' => Announcement::STATUS_PUBLISHED,
+        ]), $admin);
+
+        $draft = $service->create($this->payload([
+            'reference_number' => '802/BHIMA/XII/2026',
+            'status' => Announcement::STATUS_DRAFT,
+        ]), $admin);
+
+        $this->actingAs($admin);
+
+        $this->patchJson(route('admin.announcements.status', $published), [
+            'status' => Announcement::STATUS_SCHEDULED,
+            'published_at' => $now->copy()->addDay()->toIso8601String(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('status');
+
+        $this->assertSame(Announcement::STATUS_PUBLISHED, $published->fresh()->status);
+
+        $this->patchJson(route('admin.announcements.status', $draft), [
+            'status' => Announcement::STATUS_SCHEDULED,
+            'published_at' => $now->copy()->subMinute()->toIso8601String(),
+        ])->assertUnprocessable()->assertJsonValidationErrors('published_at');
+
+        $this->assertSame(Announcement::STATUS_DRAFT, $draft->fresh()->status);
+    }
+
+    public function test_failed_update_rolls_back_cleans_new_upload_and_preserves_old_attachment(): void
+    {
+        Storage::fake('local');
+        $admin = $this->makeUser('admin');
+        $service = app(AnnouncementService::class);
+
+        $announcement = $service->create($this->payload([
+            'title' => 'Judul Awal Stabil',
+            'reference_number' => '810/BHIMA/XII/2026',
+            'status' => Announcement::STATUS_PUBLISHED,
+        ]), $admin, $this->pdf('lama.pdf'));
+
+        $oldPath = $announcement->attachment_path;
+        $oldName = $announcement->attachment_name;
+
+        Announcement::saving(function (Announcement $record): void {
+            if ($record->title === 'Simulasi Gagal Update') {
+                throw new RuntimeException('Simulated DB update error');
+            }
+        });
+
+        $this->actingAs($admin)
+            ->from(route('admin.announcements.edit', $announcement))
+            ->put(route('admin.announcements.update', $announcement), $this->payload([
+                'title' => 'Simulasi Gagal Update',
+                'reference_number' => '810/BHIMA/XII/2026',
+                'status' => Announcement::STATUS_PUBLISHED,
+                'attachment' => $this->pdf('baru-gagal.pdf'),
+            ]))
+            ->assertRedirect(route('admin.announcements.edit', $announcement))
+            ->assertSessionHasErrors('save');
+
+        $announcement->refresh();
+        $this->assertSame('Judul Awal Stabil', $announcement->title);
+        $this->assertSame($oldPath, $announcement->attachment_path);
+        $this->assertSame($oldName, $announcement->attachment_name);
+        $this->assertSame([$oldPath], Storage::disk('local')->allFiles());
+    }
+
+    public function test_store_and_update_reject_data_scheme_reference_url(): void
+    {
+        $admin = $this->makeUser('admin');
+        $existing = app(AnnouncementService::class)->create($this->payload([
+            'reference_url' => '/rujukan/JDIH-001',
+        ]), $admin);
+
+        $this->actingAs($admin);
+
+        $this->postJson(route('admin.announcements.store'), $this->payload([
+            'reference_url' => 'data:text/html,<script>alert(1)</script>',
+        ]))->assertUnprocessable()->assertJsonValidationErrors('reference_url');
+
+        $this->putJson(route('admin.announcements.update', $existing), $this->payload([
+            'reference_url' => 'data:text/html,<script>alert(1)</script>',
+        ]))->assertUnprocessable()->assertJsonValidationErrors('reference_url');
+
+        $this->assertSame('/rujukan/JDIH-001', $existing->fresh()->reference_url);
+    }
+
+    public function test_unexpected_service_failures_return_friendly_error_on_status_destroy_and_restore(): void
+    {
+        $admin = $this->makeUser('admin');
+        $active = app(AnnouncementService::class)->create($this->payload([
+            'reference_number' => '820/BHIMA/XII/2026',
+            'status' => Announcement::STATUS_DRAFT,
+        ]), $admin);
+        $trashed = app(AnnouncementService::class)->create($this->payload([
+            'title' => 'Untuk Gagal Restore',
+        ]), $admin);
+        app(AnnouncementService::class)->softDelete($trashed, $admin);
+
+        $this->actingAs($admin);
+
+        // Bind mock before hitting the restore route for the first time (Laravel caches controller per Route instance).
+        $mock = Mockery::mock(AnnouncementService::class);
+        $mock->shouldReceive('updateStatus')->once()->andThrow(new RuntimeException('DB offline'));
+        $mock->shouldReceive('softDelete')->once()->andThrow(new RuntimeException('DB offline'));
+        $mock->shouldReceive('restore')->once()->andThrow(new RuntimeException('DB offline'));
+        $this->app->instance(AnnouncementService::class, $mock);
+
+        $this->from(route('admin.announcements.index'))
+            ->patch(route('admin.announcements.status', $active), [
+                'status' => Announcement::STATUS_ARCHIVED,
+            ])
+            ->assertRedirect(route('admin.announcements.index'))
+            ->assertSessionHasErrors('save');
+
+        $this->from(route('admin.announcements.index'))
+            ->delete(route('admin.announcements.destroy', $active))
+            ->assertRedirect(route('admin.announcements.index'))
+            ->assertSessionHasErrors('save');
+
+        $this->from(route('admin.announcements.index', ['trashed' => '1']))
+            ->patch(route('admin.announcements.restore', $trashed->id))
+            ->assertRedirect(route('admin.announcements.index', ['trashed' => '1']))
+            ->assertSessionHasErrors('save');
+
+        // Missing ID on restore still returns 404 (ModelNotFoundException is not swallowed).
+        $this->patch(route('admin.announcements.restore', 999999))->assertNotFound();
     }
 }

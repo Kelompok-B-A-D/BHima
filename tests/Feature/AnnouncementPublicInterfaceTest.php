@@ -286,4 +286,58 @@ class AnnouncementPublicInterfaceTest extends TestCase
             ->assertDontSee('Keempat Tidak Tampil')
             ->assertDontSee('Draf Beranda Tersembunyi');
     }
+
+    public function test_public_detail_does_not_render_data_scheme_reference_url_as_link(): void
+    {
+        $announcement = Announcement::create($this->payload([
+            'title' => 'Pengumuman URL Data Scheme',
+            'reference_url' => 'data:text/html,<script>alert(1)</script>',
+        ]));
+
+        $this->get(route('announcements.show', $announcement->slug))
+            ->assertOk()
+            ->assertDontSee('href="data:', false)
+            ->assertDontSee('<script>alert(1)</script>', false);
+    }
+
+    public function test_public_pagination_preserves_search_and_category_query_strings(): void
+    {
+        $admin = $this->makeAdmin();
+        $service = app(AnnouncementService::class);
+
+        for ($i = 1; $i <= 14; $i++) {
+            $service->create($this->payload([
+                'title' => sprintf('Info Warga %02d', $i),
+                'category' => 'Layanan Publik',
+            ]), $admin);
+        }
+
+        $service->create($this->payload([
+            'title' => 'Info Warga Kategori Lain',
+            'category' => 'Regulasi Baru',
+        ]), $admin);
+        $service->create($this->payload([
+            'title' => 'Judul Tidak Cocok',
+            'category' => 'Layanan Publik',
+        ]), $admin);
+
+        $response = $this->get(route('announcements.index', [
+            'q' => 'Info Warga',
+            'category' => 'Layanan Publik',
+        ]))
+            ->assertOk()
+            ->assertViewHas('announcements', fn ($p) => $p->count() === 12 && $p->total() === 14);
+
+        $nextPageUrl = $response->viewData('announcements')->nextPageUrl();
+        $this->assertNotNull($nextPageUrl);
+        $this->assertStringContainsString('q=Info%20Warga', $nextPageUrl);
+        $this->assertStringContainsString('category=Layanan%20Publik', $nextPageUrl);
+        $this->assertStringContainsString('page=2', $nextPageUrl);
+
+        $this->get($nextPageUrl)
+            ->assertOk()
+            ->assertViewHas('announcements', fn ($p) => $p->count() === 2 && $p->total() === 14)
+            ->assertDontSee('Info Warga Kategori Lain')
+            ->assertDontSee('Judul Tidak Cocok');
+    }
 }

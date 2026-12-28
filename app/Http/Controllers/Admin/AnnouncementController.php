@@ -7,6 +7,8 @@ use App\Http\Requests\AnnouncementRequest;
 use App\Http\Requests\AnnouncementStatusRequest;
 use App\Models\Announcement;
 use App\Services\AnnouncementService;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -42,7 +44,7 @@ class AnnouncementController extends Controller
         $query = $showTrashed ? Announcement::onlyTrashed() : Announcement::query();
 
         $announcements = $query
-            ->with(['creator:id,name', 'updater:id,name', 'publisher:id,name'])
+            ->with(['creator:id,name', 'publisher:id,name'])
             ->search($filters['q'] ?? null)
             ->category($filters['category'] ?? null)
             ->status($filters['status'] ?? null)
@@ -135,7 +137,15 @@ class AnnouncementController extends Controller
 
     public function updateStatus(AnnouncementStatusRequest $request, Announcement $announcement): RedirectResponse
     {
-        $this->service->updateStatus($announcement, $request->validated(), $request->user());
+        try {
+            $this->service->updateStatus($announcement, $request->validated(), $request->user());
+        } catch (ValidationException|AuthorizationException|ModelNotFoundException|HttpExceptionInterface $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return back()->withErrors(['save' => 'Status pengumuman belum berhasil diperbarui. Silakan coba kembali.']);
+        }
 
         return redirect()
             ->route('admin.announcements.index')
@@ -145,7 +155,16 @@ class AnnouncementController extends Controller
     public function destroy(Request $request, Announcement $announcement): RedirectResponse
     {
         $this->authorizeAdmin($request);
-        $this->service->softDelete($announcement, $request->user());
+
+        try {
+            $this->service->softDelete($announcement, $request->user());
+        } catch (ValidationException|AuthorizationException|ModelNotFoundException|HttpExceptionInterface $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return back()->withErrors(['save' => 'Pengumuman belum berhasil dihapus. Silakan coba kembali.']);
+        }
 
         return redirect()
             ->route('admin.announcements.index')
@@ -156,7 +175,16 @@ class AnnouncementController extends Controller
     {
         $this->authorizeAdmin($request);
         $announcement = Announcement::onlyTrashed()->findOrFail($id);
-        $this->service->restore($announcement, $request->user());
+
+        try {
+            $this->service->restore($announcement, $request->user());
+        } catch (ValidationException|AuthorizationException|ModelNotFoundException|HttpExceptionInterface $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return back()->withErrors(['save' => 'Pengumuman belum berhasil dipulihkan. Silakan coba kembali.']);
+        }
 
         return redirect()
             ->route('admin.announcements.index', ['trashed' => '1'])

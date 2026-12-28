@@ -253,4 +253,116 @@ class AnnouncementAdminInterfaceTest extends TestCase
             ->assertOk()
             ->assertViewHas('announcements', fn ($p) => $p->count() === 2);
     }
+
+    public function test_admin_pagination_preserves_search_and_category_query_strings(): void
+    {
+        $admin = $this->makeUser('admin');
+        $service = app(AnnouncementService::class);
+
+        for ($i = 1; $i <= 14; $i++) {
+            $service->create($this->payload([
+                'title' => sprintf('Surat Target %02d', $i),
+                'category' => 'Regulasi Baru',
+            ]), $admin);
+        }
+
+        // Distractor rows that must remain excluded across pages
+        $service->create($this->payload([
+            'title' => 'Surat Target Lain Kategori',
+            'category' => 'Layanan Publik',
+        ]), $admin);
+        $service->create($this->payload([
+            'title' => 'Pemberitahuan Berbeda',
+            'category' => 'Regulasi Baru',
+        ]), $admin);
+
+        $this->actingAs($admin);
+
+        $response = $this->get(route('admin.announcements.index', [
+            'q' => 'Surat Target',
+            'category' => 'Regulasi Baru',
+        ]))
+            ->assertOk()
+            ->assertViewHas('announcements', fn ($p) => $p->count() === 12 && $p->total() === 14);
+
+        $nextPageUrl = $response->viewData('announcements')->nextPageUrl();
+        $this->assertNotNull($nextPageUrl);
+        $this->assertStringContainsString('q=Surat%20Target', $nextPageUrl);
+        $this->assertStringContainsString('category=Regulasi%20Baru', $nextPageUrl);
+        $this->assertStringContainsString('page=2', $nextPageUrl);
+
+        $this->get($nextPageUrl)
+            ->assertOk()
+            ->assertViewHas('announcements', fn ($p) => $p->count() === 2 && $p->total() === 14)
+            ->assertDontSee('Surat Target Lain Kategori')
+            ->assertDontSee('Pemberitahuan Berbeda');
+    }
+
+    public function test_admin_trashed_filter_isolates_deleted_items_and_exposes_only_restore_action(): void
+    {
+        $admin = $this->makeUser('admin');
+        $service = app(AnnouncementService::class);
+
+        $active = $service->create($this->payload([
+            'title' => 'Arsip Aktif Cocok',
+            'category' => 'Regulasi Baru',
+        ]), $admin);
+
+        $matchingTrashed = $service->create($this->payload([
+            'title' => 'Arsip Terhapus Cocok',
+            'category' => 'Regulasi Baru',
+        ]), $admin);
+        $service->softDelete($matchingTrashed, $admin);
+
+        $otherTrashed = $service->create($this->payload([
+            'title' => 'Arsip Terhapus Beda Kategori',
+            'category' => 'Layanan Publik',
+        ]), $admin);
+        $service->softDelete($otherTrashed, $admin);
+
+        $this->actingAs($admin);
+
+        $response = $this->get(route('admin.announcements.index', [
+            'trashed' => '1',
+            'q' => 'Arsip',
+            'category' => 'Regulasi Baru',
+        ]))
+            ->assertOk()
+            ->assertSee($matchingTrashed->title)
+            ->assertDontSee($active->title)
+            ->assertDontSee($otherTrashed->title);
+
+        $html = $response->getContent();
+        $this->assertMatchesRegularExpression('/<tbody>(.*?)<\/tbody>/s', $html);
+        preg_match('/<tbody>(.*?)<\/tbody>/s', $html, $matches);
+        $tbody = $matches[1];
+
+        $this->assertStringContainsString('Pulihkan', $tbody);
+        $this->assertStringNotContainsString(route('admin.announcements.edit', $matchingTrashed), $tbody);
+        $this->assertStringNotContainsString('data-open-status', $tbody);
+        $this->assertStringNotContainsString('data-open-delete', $tbody);
+    }
+
+    public function test_admin_search_escapes_sql_like_wildcards_literally(): void
+    {
+        $admin = $this->makeUser('admin');
+        $service = app(AnnouncementService::class);
+
+        $percentMatch = $service->create($this->payload(['title' => 'Capaian 100% Transparan']), $admin);
+        $percentDistractor = $service->create($this->payload(['title' => 'Capaian 1000 Transparan']), $admin);
+        $underscoreMatch = $service->create($this->payload(['title' => 'Lampiran kode_01']), $admin);
+        $underscoreDistractor = $service->create($this->payload(['title' => 'Lampiran kodeA01']), $admin);
+
+        $this->actingAs($admin);
+
+        $this->get(route('admin.announcements.index', ['q' => '100%']))
+            ->assertOk()
+            ->assertSee($percentMatch->title)
+            ->assertDontSee($percentDistractor->title);
+
+        $this->get(route('admin.announcements.index', ['q' => 'kode_01']))
+            ->assertOk()
+            ->assertSee($underscoreMatch->title)
+            ->assertDontSee($underscoreDistractor->title);
+    }
 }

@@ -571,7 +571,12 @@ class ConsultationController extends Controller
                 ->pinnedFirst()
                 ->limit(3)
                 ->get();
-        } catch (\Throwable) {
+        } catch (\Throwable $e) {
+            Log::warning('Gagal memuat pengumuman resmi terbaru untuk beranda.', [
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+
             return collect();
         }
     }
