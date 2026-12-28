@@ -26,9 +26,7 @@ class ComplaintController extends Controller
 
     public function create(Request $request)
     {
-        $uuid = (string) ($request->query('session')
-            ?: $request->query('session_id')
-            ?: ($request->hasSession() ? $request->session()->get('bhima_consultation_session_uuid') : ''));
+        $uuid = $this->resolveConsultationUuid($request);
         $messageId = $request->filled('message_id') ? (int) $request->query('message_id') : null;
 
         $prefill = $this->complaints->prescreeningFor($uuid ?: null, $messageId);
@@ -47,6 +45,20 @@ class ComplaintController extends Controller
             'prefill' => $prefill,
             'categories' => self::CATEGORIES,
         ]);
+    }
+
+    private function resolveConsultationUuid(Request $request): string
+    {
+        $queryUuid = $request->query('session') ?: $request->query('session_id');
+        if ($queryUuid) {
+            return (string) $queryUuid;
+        }
+
+        if (! $request->hasSession()) {
+            return '';
+        }
+
+        return (string) $request->session()->get('bhima_consultation_session_uuid', '');
     }
 
     public function store(Request $request)
@@ -112,6 +124,36 @@ class ComplaintController extends Controller
             'searched' => true,
             'result' => $this->complaints->trackByTicket($data['tiket']),
         ]);
+    }
+
+    public function evaluate(Request $request)
+    {
+        $data = $request->validate([
+            'tiket' => ['required', 'regex:/^BHM-(\d{4}-\d{4,}|[A-Z0-9]{10})$/'],
+            'rating' => 'required|integer|between:1,5',
+            'masukan' => 'nullable|string|max:1000',
+        ], [
+            'rating.required' => 'Pilih penilaian bintang 1 sampai 5.',
+            'rating.between' => 'Penilaian harus antara 1 sampai 5.',
+        ]);
+
+        $outcome = $this->complaints->evaluate($data['tiket'], (int) $data['rating'], $data['masukan'] ?? null);
+
+        $message = match ($outcome) {
+            'ok' => 'Terima kasih, penilaian Anda sudah tersimpan.',
+            'already' => 'Penilaian untuk tiket ini sudah pernah dikirim.',
+            'not_done' => 'Evaluasi baru dapat diisi setelah laporan selesai.',
+            default => 'Tiket tidak ditemukan.',
+        };
+
+        return redirect()->route('complaint.track')
+            ->withInput(['tiket' => $data['tiket']])
+            ->with([
+                'searched' => true,
+                'result' => $this->complaints->trackByTicket($data['tiket']),
+                'eval_message' => $message,
+                'eval_ok' => $outcome === 'ok',
+            ]);
     }
 
     public function submitCompleteness(Request $request, string $tiket)

@@ -224,23 +224,93 @@ class LegalRetrievalService
 
         // Jika sama sekali tidak ada token bermakna
         if (empty($queryData['expanded_tokens'])) {
-            return [
-                'rewritten_query' => $queryData['rewritten_query'],
-                'topic_hint' => null,
+            return $this->buildEmptyRetrievalResult($queryData['rewritten_query'], [
                 'sanction_query' => $sanctionQuery,
-                'revoked_notices' => [],
                 'top_k' => $k,
                 'threshold' => $threshold,
-                'top_score' => 0.0,
-                'has_context' => false,
-                'chunks' => [],
-            ];
+            ]);
         }
 
         $queryVector = $this->embeddingService->embed($queryData['rewritten_query']);
-        $allRows = DB::table('knowledge_chunks')->get();
+        $rows = $this->partitionKnowledgeRows(DB::table('knowledge_chunks')->get());
 
-        // Pisahkan dokumen aktif dan arsip berstatus dicabut (dokumen dicabut dilarang masuk rujukan utama)
+        $revokedNotices = $this->detectMentionedRevokedRegulations($lowerChronology, $rows['revoked_docs']);
+        $index = $this->buildDocumentFrequencyIndex($rows['active_rows']);
+        $context = [
+            'query_vector' => $queryVector,
+            'query_data' => $queryData,
+            'lower_chronology' => $lowerChronology,
+            'sanction_query' => $sanctionQuery,
+            'domain_signal' => $domainSignal,
+            'semantic_weight' => $semanticWeight,
+            'keyword_weight' => $keywordWeight,
+            'doc_freq' => $index['doc_freq'],
+            'row_word_sets' => $index['row_word_sets'],
+            'total_chunks' => $index['total_chunks'],
+            'threshold' => $threshold,
+        ];
+
+        $scoredChunks = $this->sortScoredChunks(
+            $this->scoreActiveChunks($rows['active_rows'], $context),
+            $sanctionQuery
+        );
+        $relativeFloor = $this->computeRelativeFloor($scoredChunks, $threshold);
+        $selected = $this->selectDiverseChunks($scoredChunks, $k, $relativeFloor);
+
+        // Aturan 7.2: setiap pasal norma otomatis menarik pasal sanksinya via rujuk_pasal (dan sebaliknya)
+        $selected = $this->attachLinkedSanctionAndNormChunks($selected, $rows['active_rows'], [
+            'k' => $k,
+            'sanction_query' => $sanctionQuery,
+            'lower_chronology' => $lowerChronology,
+        ]);
+        $selected = $this->ensureSopChunk($selected, $scoredChunks, [
+            'query_data' => $queryData,
+            'relative_floor' => $relativeFloor,
+            'sanction_query' => $sanctionQuery,
+        ]);
+        $selected = $this->stripInternalChunkKeys($selected);
+        $topScore = ! empty($selected) ? (float) $selected[0]['score'] : 0.0;
+
+        if (! empty($selected) && $queryData['topic_hint'] !== null) {
+            $this->recordPublicSearchTerm($queryData['topic_hint']);
+        }
+
+        return [
+            'rewritten_query' => $queryData['rewritten_query'],
+            'topic_hint' => $queryData['topic_hint'],
+            'sanction_query' => $sanctionQuery,
+            'revoked_notices' => $revokedNotices,
+            'top_k' => $k,
+            'threshold' => $threshold,
+            'top_score' => $topScore,
+            'has_context' => ! empty($selected),
+            'chunks' => array_values($selected),
+        ];
+    }
+
+    /**
+     * @param  array{sanction_query: bool, top_k: int, threshold: float}  $options
+     */
+    private function buildEmptyRetrievalResult(string $rewrittenQuery, array $options): array
+    {
+        return [
+            'rewritten_query' => $rewrittenQuery,
+            'topic_hint' => null,
+            'sanction_query' => $options['sanction_query'],
+            'revoked_notices' => [],
+            'top_k' => $options['top_k'],
+            'threshold' => $options['threshold'],
+            'top_score' => 0.0,
+            'has_context' => false,
+            'chunks' => [],
+        ];
+    }
+
+    /**
+     * @return array{active_rows: list<object>, revoked_docs: array<string, array{document_key: string, document_name: string, document_number: string, dicabut_oleh: string}>}
+     */
+    private function partitionKnowledgeRows(iterable $allRows): array
+    {
         $activeRows = [];
         $revokedDocs = [];
         foreach ($allRows as $row) {
@@ -261,12 +331,19 @@ class LegalRetrievalService
             $activeRows[] = $row;
         }
 
-        $revokedNotices = $this->detectMentionedRevokedRegulations($lowerChronology, $revokedDocs);
-        $totalChunks = max(1, count($activeRows));
+        return ['active_rows' => $activeRows, 'revoked_docs' => $revokedDocs];
+    }
 
-        // Hitung frekuensi dokumen per token (untuk pembobotan IDF agar kata umum tidak mendominasi skor)
+    /**
+     * @param  list<object>  $activeRows
+     * @return array{doc_freq: array<string, int>, row_word_sets: array<int, array<string, int>>, total_chunks: int}
+     */
+    private function buildDocumentFrequencyIndex(array $activeRows): array
+    {
+        $totalChunks = max(1, count($activeRows));
         $docFreq = [];
         $rowWordSets = [];
+
         foreach ($activeRows as $idx => $row) {
             $chunkTokens = array_filter(explode(' ', (string) $row->keywords), fn (string $t) => $t !== '');
             $contentLower = mb_strtolower(
@@ -282,87 +359,143 @@ class LegalRetrievalService
             }
         }
 
+        return ['doc_freq' => $docFreq, 'row_word_sets' => $rowWordSets, 'total_chunks' => $totalChunks];
+    }
+
+    /**
+     * @param  list<object>  $activeRows
+     * @param  array<string, mixed>  $context
+     * @return list<array<string, mixed>>
+     */
+    private function scoreActiveChunks(array $activeRows, array $context): array
+    {
         $scoredChunks = [];
-
         foreach ($activeRows as $idx => $row) {
-            if (! $this->isChunkCompatibleWithChronology($row, $lowerChronology, $sanctionQuery)) {
-                continue;
-            }
-
-            $chunkVector = json_decode((string) $row->embedding, true) ?: [];
-            $semanticScore = $this->embeddingService->cosineSimilarity($queryVector, $chunkVector);
-            $keywordScore = $this->computeKeywordScore(
-                $queryData['original_tokens'],
-                $queryData['expanded_tokens'],
-                $rowWordSets[$idx],
-                $docFreq,
-                $totalChunks
-            );
-
-            // Cegah false-positive ketika tidak ada kecocokan kata kunci nyata pada teks pasal
-            if ($keywordScore <= 0.0) {
-                $hybridScore = min(0.20, $semanticScore * 0.20);
-            } elseif ($keywordScore < 0.05 && $domainSignal < 0.25) {
-                $hybridScore = $semanticScore * 0.20;
-            } elseif ($keywordScore < 0.05) {
-                $hybridScore = $semanticScore * 0.35;
-            } else {
-                $hybridScore = ($semanticWeight * $semanticScore) + ($keywordWeight * $keywordScore);
-            }
-
-            $isCorruptionOrPungliQuery = $this->containsAny($lowerChronology, ['korupsi', 'pungli', 'pungutan liar', 'suap', 'gratifikasi']);
-            $topicMatchesHint = $queryData['topic_hint'] === null
-                || strcasecmp((string) $row->topic, $queryData['topic_hint']) === 0
-                || ($isCorruptionOrPungliQuery && strcasecmp((string) $row->topic, 'Dugaan Pungutan Liar') === 0);
-
-            // Boost jika topik dokumen selaras dengan topik kronologi
-            if ($topicMatchesHint && $queryData['topic_hint'] !== null && $keywordScore >= 0.14) {
-                $hybridScore += 0.08;
-            }
-
-            // Aturan 7.1: bila pertanyaan memuat kata sanksi/hukuman/dipidana/denda/pasal berapa, prioritaskan ketentuan pidana HANYA jika topik/kata kunci substantifnya cocok (BUG-03)
-            $isSanctionChunk = (bool) ($row->is_ketentuan_pidana ?? false);
-            if ($sanctionQuery && $isSanctionChunk && $keywordScore >= 0.18 && $hybridScore >= 0.25 && $topicMatchesHint) {
-                $hybridScore += 0.12;
-            }
-
-            // Boost untuk regulasi utama (UU/PP/Perpres/Perda & SOP resmi) hanya bila sudah benar-benar relevan
-            $isPrimary = $this->isPrimaryReference((string) $row->document_key);
-            if ($keywordScore >= 0.20 && $hybridScore >= 0.24 && $isPrimary) {
-                $hybridScore += 0.14;
-            }
-
-            $hybridScore = min(1.0, round($hybridScore, 4));
-
-            if ($hybridScore >= $threshold) {
-                $scoredChunks[] = $this->buildChunkArray(
-                    $row,
-                    $hybridScore,
-                    round($semanticScore, 4),
-                    round($keywordScore, 4),
-                    $isPrimary
-                );
+            $candidate = $this->scoreRetrievalRow($row, $idx, $context);
+            if ($candidate !== null) {
+                $scoredChunks[] = $candidate;
             }
         }
 
-        usort(
-            $scoredChunks,
-            fn (array $a, array $b) => ($b['score'] <=> $a['score'])
-                ?: ((int) ($sanctionQuery && $b['is_ketentuan_pidana']) <=> (int) ($sanctionQuery && $a['is_ketentuan_pidana']))
-                ?: ($b['_is_primary'] <=> $a['_is_primary'])
-        );
+        return $scoredChunks;
+    }
 
-        // Terapkan batas relatif terhadap skor tertinggi agar pasal lemah dari topik lain tidak ikut terbawa
+    /**
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>|null
+     */
+    private function scoreRetrievalRow(object $row, int $idx, array $context): ?array
+    {
+        if (! $this->isChunkCompatibleWithChronology($row, $context['lower_chronology'], $context['sanction_query'])) {
+            return null;
+        }
+
+        $chunkVector = json_decode((string) $row->embedding, true) ?: [];
+        $semanticScore = $this->embeddingService->cosineSimilarity($context['query_vector'], $chunkVector);
+        $keywordScore = $this->computeKeywordScore($idx, $context);
+
+        $hybridScore = $this->computeHybridScore($semanticScore, $keywordScore, $context);
+        $hybridScore = $this->applyRetrievalBonuses($row, [
+            'keyword_score' => $keywordScore,
+            'hybrid_score' => $hybridScore,
+        ], $context);
+        $hybridScore = min(1.0, round($hybridScore, 4));
+
+        if ($hybridScore < $context['threshold']) {
+            return null;
+        }
+
+        return $this->buildChunkArray($row, [
+            'score' => $hybridScore,
+            'semantic_score' => round($semanticScore, 4),
+            'keyword_score' => round($keywordScore, 4),
+            'is_primary' => $this->isPrimaryReference((string) $row->document_key),
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     */
+    private function computeHybridScore(float $semanticScore, float $keywordScore, array $context): float
+    {
+        return match (true) {
+            $keywordScore <= 0.0 => min(0.20, $semanticScore * 0.20),
+            $keywordScore < 0.05 && $context['domain_signal'] < 0.25 => $semanticScore * 0.20,
+            $keywordScore < 0.05 => $semanticScore * 0.35,
+            default => ($context['semantic_weight'] * $semanticScore) + ($context['keyword_weight'] * $keywordScore),
+        };
+    }
+
+    /**
+     * @param  array{keyword_score: float, hybrid_score: float}  $scores
+     * @param  array<string, mixed>  $context
+     */
+    private function applyRetrievalBonuses(object $row, array $scores, array $context): float
+    {
+        $keywordScore = $scores['keyword_score'];
+        $hybridScore = $scores['hybrid_score'];
+        $topicHint = $context['query_data']['topic_hint'];
+        $isCorruptionOrPungliQuery = $this->containsAny(
+            $context['lower_chronology'],
+            ['korupsi', 'pungli', 'pungutan liar', 'suap', 'gratifikasi']
+        );
+        $topicMatchesHint = $topicHint === null
+            || strcasecmp((string) $row->topic, $topicHint) === 0
+            || ($isCorruptionOrPungliQuery && strcasecmp((string) $row->topic, 'Dugaan Pungutan Liar') === 0);
+
+        // Boost jika topik dokumen selaras dengan topik kronologi
+        if ($topicMatchesHint && $topicHint !== null && $keywordScore >= 0.14) {
+            $hybridScore += 0.08;
+        }
+        // Aturan 7.1: prioritaskan ketentuan pidana bila kata kunci substantif juga cocok (BUG-03)
+        if ((bool) ($row->is_ketentuan_pidana ?? false)
+            && $context['sanction_query']
+            && $keywordScore >= 0.18
+            && $hybridScore >= 0.25
+            && $topicMatchesHint
+        ) {
+            $hybridScore += 0.12;
+        }
+        // Boost regulasi utama hanya bila sudah benar-benar relevan
+        if ($keywordScore >= 0.20 && $hybridScore >= 0.24 && $this->isPrimaryReference((string) $row->document_key)) {
+            $hybridScore += 0.14;
+        }
+
+        return $hybridScore;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $scoredChunks
+     * @return list<array<string, mixed>>
+     */
+    private function sortScoredChunks(array $scoredChunks, bool $sanctionQuery): array
+    {
+        return $this->sortChunksByScore($scoredChunks, $sanctionQuery);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $scoredChunks
+     */
+    private function computeRelativeFloor(array $scoredChunks, float $threshold): float
+    {
         $topRawScore = ! empty($scoredChunks) ? (float) $scoredChunks[0]['score'] : 0.0;
-        $relativeFloor = $topRawScore >= 0.60
+
+        return $topRawScore >= 0.60
             ? max($threshold, round($topRawScore * 0.58, 4))
             : $threshold;
+    }
 
-        // Pilih top-k dengan keberagaman dokumen (maks 2 chunk per dokumen), tanpa duplikat pasal/isi
+    /**
+     * @param  list<array<string, mixed>>  $scoredChunks
+     * @return list<array<string, mixed>>
+     */
+    private function selectDiverseChunks(array $scoredChunks, int $k, float $relativeFloor): array
+    {
         $selected = [];
         $perDocCount = [];
         $seenArticleKeys = [];
         $seenContentHashes = [];
+
         foreach ($scoredChunks as $candidate) {
             if ($candidate['score'] < $relativeFloor) {
                 break;
@@ -385,169 +518,199 @@ class LegalRetrievalService
             }
         }
 
-        // Aturan 7.2: setiap pasal norma otomatis menarik pasal sanksinya via rujuk_pasal (dan sebaliknya)
-        $selected = $this->attachLinkedSanctionAndNormChunks($selected, $activeRows, $k, $sanctionQuery, $lowerChronology);
+        return $selected;
+    }
 
-        $hasSopInSelected = collect($selected)->contains(fn (array $c) => $c['category'] === 'SOP');
+    /**
+     * @param  list<array<string, mixed>>  $selected
+     * @param  list<array<string, mixed>>  $scoredChunks
+     * @param  array<string, mixed>  $context
+     * @return list<array<string, mixed>>
+     */
+    private function ensureSopChunk(array $selected, array $scoredChunks, array $context): array
+    {
+        if ($this->containsSopChunk($selected) || count($selected) < 2) {
+            return $selected;
+        }
 
-        if (! $hasSopInSelected && count($selected) >= 2) {
-            $primaryTopic = $selected[0]['topic'] ?? null;
-            $sopMinScore = max($relativeFloor, 0.35);
-            $bestSop = collect($scoredChunks)->first(
-                fn (array $c) => $c['category'] === 'SOP'
-                    && $c['score'] >= $sopMinScore
-                    && $c['keyword_score'] >= 0.15
-                    && (
-                        $primaryTopic === null
-                        || strcasecmp($c['topic'], $primaryTopic) === 0
-                        || ($queryData['topic_hint'] !== null && strcasecmp($c['topic'], $queryData['topic_hint']) === 0)
-                    )
+        $bestSop = $this->findBestSopChunk($scoredChunks, $selected, $context);
+        if ($bestSop === null) {
+            return $selected;
+        }
+
+        $replaceIdx = $this->resolveSopReplaceIndex($selected, $context['sanction_query']);
+        // Jangan menimpa pasal sanksi tertaut jika slot sudah penuh
+        if (empty($selected[$replaceIdx]['_linked_via_rujuk_pasal'])) {
+            $selected[$replaceIdx] = $bestSop;
+            usort(
+                $selected,
+                fn (array $a, array $b) => ($b['score'] <=> $a['score']) ?: ($b['_is_primary'] <=> $a['_is_primary'])
             );
-            if ($bestSop !== null) {
-                // Jangan menimpa pasal sanksi tertaut jika slot sudah penuh
-                $replaceIdx = count($selected) - 1;
-                for ($i = count($selected) - 1; $i >= 1; $i--) {
-                    if (empty($selected[$i]['_linked_via_rujuk_pasal']) && ! ($sanctionQuery && $selected[$i]['is_ketentuan_pidana'])) {
-                        $replaceIdx = $i;
-                        break;
-                    }
-                }
-                if (empty($selected[$replaceIdx]['_linked_via_rujuk_pasal'])) {
-                    $selected[$replaceIdx] = $bestSop;
-                    usort(
-                        $selected,
-                        fn (array $a, array $b) => ($b['score'] <=> $a['score']) ?: ($b['_is_primary'] <=> $a['_is_primary'])
-                    );
-                }
+        }
+
+        return $selected;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $selected
+     */
+    private function containsSopChunk(array $selected): bool
+    {
+        foreach ($selected as $item) {
+            if (($item['category'] ?? null) === 'SOP') {
+                return true;
             }
         }
 
-        $selected = array_map(static function (array $item): array {
+        return false;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $scoredChunks
+     * @param  list<array<string, mixed>>  $selected
+     * @param  array<string, mixed>  $context
+     * @return array<string, mixed>|null
+     */
+    private function findBestSopChunk(array $scoredChunks, array $selected, array $context): ?array
+    {
+        $primaryTopic = $selected[0]['topic'] ?? null;
+        $sopMinScore = max($context['relative_floor'], 0.35);
+        $topicHint = $context['query_data']['topic_hint'] ?? null;
+
+        return collect($scoredChunks)->first(
+            fn (array $c) => $c['category'] === 'SOP'
+                && $c['score'] >= $sopMinScore
+                && $c['keyword_score'] >= 0.15
+                && (
+                    $primaryTopic === null
+                    || strcasecmp($c['topic'], $primaryTopic) === 0
+                    || ($topicHint !== null && strcasecmp($c['topic'], $topicHint) === 0)
+                )
+        );
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $selected
+     */
+    private function resolveSopReplaceIndex(array $selected, bool $sanctionQuery): int
+    {
+        for ($i = count($selected) - 1; $i >= 1; $i--) {
+            if (empty($selected[$i]['_linked_via_rujuk_pasal'])
+                && ! ($sanctionQuery && $selected[$i]['is_ketentuan_pidana'])
+            ) {
+                return $i;
+            }
+        }
+
+        return count($selected) - 1;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $selected
+     * @return list<array<string, mixed>>
+     */
+    private function stripInternalChunkKeys(array $selected): array
+    {
+        return array_map(static function (array $item): array {
             unset($item['_is_primary'], $item['_linked_via_rujuk_pasal']);
 
             return $item;
         }, $selected);
-
-        $topScore = ! empty($selected) ? (float) $selected[0]['score'] : 0.0;
-
-        if (! empty($selected) && $queryData['topic_hint'] !== null) {
-            $this->recordPublicSearchTerm($queryData['topic_hint']);
-        }
-
-        return [
-            'rewritten_query' => $queryData['rewritten_query'],
-            'topic_hint' => $queryData['topic_hint'],
-            'sanction_query' => $sanctionQuery,
-            'revoked_notices' => $revokedNotices,
-            'top_k' => $k,
-            'threshold' => $threshold,
-            'top_score' => $topScore,
-            'has_context' => ! empty($selected),
-            'chunks' => array_values($selected),
-        ];
     }
 
     /**
-     * Hitung skor kecocokan kata kunci utuh berbasis bobot IDF dengan pembedaan kata sinyal tinggi vs kata generik/meta-sanksi (BUG-03 & BUG-06).
-     *
-     * @param  list<string>  $originalTokens
-     * @param  list<string>  $expandedTokens
-     * @param  array<string, int>  $chunkWordSet
-     * @param  array<string, int>  $docFreq
+     * @param  array<string, mixed>  $context
      */
-    private function computeKeywordScore(
-        array $originalTokens,
-        array $expandedTokens,
-        array $chunkWordSet,
-        array $docFreq,
-        int $totalChunks
-    ): float {
+    private function computeKeywordScore(int $idx, array $context): float
+    {
+        $originalTokens = $context['query_data']['original_tokens'];
+        $expandedTokens = $context['query_data']['expanded_tokens'];
         if (empty($expandedTokens)) {
             return 0.0;
         }
 
-        $metaSet = array_flip(self::META_SANCTION_TOKENS);
-        $lowSignalSet = array_flip(self::LOW_SIGNAL_TOKENS);
+        $keywordContext = [
+            'chunk_word_set' => $context['row_word_sets'][$idx],
+            'doc_freq' => $context['doc_freq'],
+            'total_chunks' => $context['total_chunks'],
+            'meta_set' => array_flip(self::META_SANCTION_TOKENS),
+            'low_signal_set' => array_flip(self::LOW_SIGNAL_TOKENS),
+        ];
+        $original = $this->scoreKeywordTokens($originalTokens, ['general' => 1.65, 'low' => 0.45, 'meta' => 0.15], $keywordContext);
+        $expansion = $this->scoreKeywordTokens(
+            array_diff($expandedTokens, $originalTokens),
+            ['general' => 1.15, 'low' => 0.30, 'meta' => 0.10],
+            $keywordContext
+        );
 
-        $matchedWeight = 0.0;
-        $maxPossible = 0.0;
-        $exactHits = 0;
-        $highSignalHits = 0;
-        $lowSignalHits = 0;
+        return $this->finalizeKeywordScore([
+            'matched' => $original['matched'] + $expansion['matched'],
+            'max' => $original['max'] + $expansion['max'],
+            'exact' => $original['exact'] + $expansion['exact'],
+            'high' => $original['high'] + $expansion['high'],
+            'low' => $original['low'] + $expansion['low'],
+        ]);
+    }
 
-        foreach ($originalTokens as $token) {
-            $df = $docFreq[$token] ?? 0;
-            $idfFactor = max(0.35, min(2.0, log(($totalChunks + 1) / ($df + 1)) / 2.5));
+    /**
+     * @param  list<string>  $tokens
+     * @param  array{general: float, low: float, meta: float}  $weights
+     * @param  array<string, mixed>  $context
+     * @return array{matched: float, max: float, exact: int, high: int, low: int}
+     */
+    private function scoreKeywordTokens(array $tokens, array $weights, array $context): array
+    {
+        $stats = ['matched' => 0.0, 'max' => 0.0, 'exact' => 0, 'high' => 0, 'low' => 0];
 
-            if (isset($metaSet[$token])) {
-                $weight = 0.15 * $idfFactor;
-            } elseif (isset($lowSignalSet[$token])) {
-                $weight = 0.45 * $idfFactor;
+        foreach ($tokens as $token) {
+            $df = $context['doc_freq'][$token] ?? 0;
+            $idfFactor = max(0.35, min(2.0, log(($context['total_chunks'] + 1) / ($df + 1)) / 2.5));
+
+            if (isset($context['meta_set'][$token])) {
+                $weight = $weights['meta'] * $idfFactor;
+            } elseif (isset($context['low_signal_set'][$token])) {
+                $weight = $weights['low'] * $idfFactor;
             } else {
-                $weight = 1.65 * $idfFactor;
+                $weight = $weights['general'] * $idfFactor;
             }
 
-            $maxPossible += $weight;
-            if (isset($chunkWordSet[$token])) {
-                $matchedWeight += $weight;
-                $exactHits++;
-                if (! isset($metaSet[$token])) {
-                    if (isset($lowSignalSet[$token])) {
-                        $lowSignalHits++;
-                    } else {
-                        $highSignalHits++;
-                    }
-                }
+            $stats['max'] += $weight;
+            if (! isset($context['chunk_word_set'][$token])) {
+                continue;
             }
-        }
-
-        $expansionOnly = array_diff($expandedTokens, $originalTokens);
-        foreach ($expansionOnly as $token) {
-            $df = $docFreq[$token] ?? 0;
-            $idfFactor = max(0.35, min(2.0, log(($totalChunks + 1) / ($df + 1)) / 2.5));
-
-            if (isset($metaSet[$token])) {
-                $weight = 0.10 * $idfFactor;
-            } elseif (isset($lowSignalSet[$token])) {
-                $weight = 0.30 * $idfFactor;
+            $stats['matched'] += $weight;
+            $stats['exact']++;
+            if (isset($context['meta_set'][$token])) {
+                continue;
+            }
+            if (isset($context['low_signal_set'][$token])) {
+                $stats['low']++;
             } else {
-                $weight = 1.15 * $idfFactor;
-            }
-
-            $maxPossible += $weight;
-            if (isset($chunkWordSet[$token])) {
-                $matchedWeight += $weight;
-                $exactHits++;
-                if (! isset($metaSet[$token])) {
-                    if (isset($lowSignalSet[$token])) {
-                        $lowSignalHits++;
-                    } else {
-                        $highSignalHits++;
-                    }
-                }
+                $stats['high']++;
             }
         }
 
-        if ($exactHits === 0 || $maxPossible <= 0.0) {
-            return 0.0;
-        }
+        return $stats;
+    }
 
-        // BUG-03 & BUG-06: Jika chunk hanya cocok pada kata meta-sanksi (pidana/penjara/denda) atau < 3 kata umum tanpa kata kunci domain inti, tolak
-        if ($highSignalHits === 0 && $lowSignalHits < 3) {
+    /**
+     * @param  array{matched: float, max: float, exact: int, high: int, low: int}  $stats
+     */
+    private function finalizeKeywordScore(array $stats): float
+    {
+        if ($stats['exact'] === 0 || $stats['max'] <= 0.0 || ($stats['high'] === 0 && $stats['low'] < 3)) {
             return 0.0;
         }
 
         // Normalisasi agar kronologi panjang tidak menurunkan skor secara tidak proporsional
-        $effectiveDenominator = min($maxPossible, 10.0);
-        $ratio = min(1.0, $matchedWeight / $effectiveDenominator);
+        $ratio = min(1.0, $stats['matched'] / min($stats['max'], 10.0));
+        $bonus = match (true) {
+            $stats['high'] >= 3 && $stats['exact'] >= 4 => 0.15,
+            $stats['high'] >= 2 && $stats['exact'] >= 2 => 0.07,
+            default => 0.0,
+        };
 
-        if ($highSignalHits >= 3 && $exactHits >= 4) {
-            $ratio = min(1.0, $ratio + 0.15);
-        } elseif ($highSignalHits >= 2 && $exactHits >= 2) {
-            $ratio = min(1.0, $ratio + 0.07);
-        }
-
-        return round($ratio, 4);
+        return round(min(1.0, $ratio + $bonus), 4);
     }
 
     /**
@@ -557,50 +720,77 @@ class LegalRetrievalService
     {
         $docKey = strtoupper(trim((string) $row->document_key));
         $articleLabel = mb_strtolower(trim((string) $row->article_label), 'UTF-8');
+        $sharedContext = [
+            'doc_key' => $docKey,
+            'article_label' => $articleLabel,
+            'lower_chronology' => $lowerChronology,
+            'sanction_query' => $sanctionQuery,
+        ];
 
-        // 1. BUG-05: UU KDRT (JDIH-019) hanya berlaku untuk kekerasan/penelantaran dalam lingkup rumah tangga
-        if ($docKey === 'JDIH-019') {
-            $hasViolenceOrNeglect = $this->containsAny($lowerChronology, [
-                'kdrt', 'kekerasan', 'seksual', 'pelecehan', 'pencabulan', 'cabul',
-                'dipukul', 'memukul', 'mukulin', 'kasar', 'aniaya', 'penganiayaan',
-                'penelantaran', 'menelantarkan', 'melarang', 'uptd', 'visum', 'rumah aman',
-            ]);
-            if (! $hasViolenceOrNeglect) {
-                return false;
-            }
+        return $this->isKdrtChunkCompatible($docKey, $lowerChronology)
+            && $this->isPpaChunkCompatible($docKey, $lowerChronology)
+            && $this->isHealthChunkCompatible($docKey, $articleLabel, $lowerChronology)
+            && $this->isTrafficChunkCompatible($docKey, $articleLabel, $lowerChronology)
+            && $this->isEmploymentChunkCompatible($sharedContext)
+            && $this->isLandChunkCompatible($docKey, $articleLabel, $lowerChronology)
+            && $this->isConsumerChunkCompatible($sharedContext)
+            && $this->isTipikorChunkCompatible($docKey, $articleLabel, $lowerChronology)
+            && $this->isBansosChunkCompatible($docKey, $lowerChronology);
+    }
 
-            $hasHouseholdContext = $this->containsAny($lowerChronology, [
-                'kdrt', 'rumah tangga', 'suami', 'istri', 'isteri', 'asisten rumah tangga', 'art', 'majikan',
-            ]);
-            $hasNonHouseholdContext = $this->containsAny($lowerChronology, [
-                'atasan', 'kantor', 'tempat saya bekerja', 'teman sekelas', 'sekolah',
-                'smp', 'sma', 'pacar', 'parkir', 'tetangga',
-            ]);
-            if ($hasNonHouseholdContext && ! $hasHouseholdContext) {
-                return false;
-            }
+    // BUG-05: UU KDRT (JDIH-019) hanya berlaku untuk kekerasan/penelantaran dalam lingkup rumah tangga
+    private function isKdrtChunkCompatible(string $docKey, string $lowerChronology): bool
+    {
+        if ($docKey !== 'JDIH-019') {
+            return true;
         }
 
-        // 2. BUG-05: SOP-010 (UPTD PPA) hanya berlaku jika ada unsur kekerasan/pelecehan/perundungan/KDRT/PPA (bukan sengketa parkir/waris/cerai selingkuh/batas rumah/PBG)
-        if ($docKey === 'SOP-010') {
-            $hasPpaSignal = $this->containsAny($lowerChronology, [
-                'kdrt', 'kekerasan', 'seksual', 'pelecehan', 'pencabulan', 'cabul',
-                'dipukul', 'memukul', 'mukulin', 'kasar', 'aniaya', 'bully', 'dibully',
-                'perundungan', 'uptd', 'ppa', 'visum', 'rumah aman', 'asisten rumah tangga', 'melarang keluar',
-            ]);
-            if (! $hasPpaSignal) {
-                return false;
-            }
-            if ($this->containsAny($lowerChronology, ['parkir', 'dikeroyok tetangga'])) {
-                return false;
-            }
+        $hasViolenceOrNeglect = $this->containsAny($lowerChronology, [
+            'kdrt', 'kekerasan', 'seksual', 'pelecehan', 'pencabulan', 'cabul',
+            'dipukul', 'memukul', 'mukulin', 'kasar', 'aniaya', 'penganiayaan',
+            'penelantaran', 'menelantarkan', 'melarang', 'uptd', 'visum', 'rumah aman',
+        ]);
+        if (! $hasViolenceOrNeglect) {
+            return false;
         }
 
-        // 3. BUG-08: Sub-topik Pelayanan Kesehatan (JDIH-006, JDIH-007, SOP-004, SOP-014)
+        $hasHouseholdContext = $this->containsAny($lowerChronology, [
+            'kdrt', 'rumah tangga', 'suami', 'istri', 'isteri', 'asisten rumah tangga', 'art', 'majikan',
+        ]);
+        $hasNonHouseholdContext = $this->containsAny($lowerChronology, [
+            'atasan', 'kantor', 'tempat saya bekerja', 'teman sekelas', 'sekolah',
+            'smp', 'sma', 'pacar', 'parkir', 'tetangga',
+        ]);
+
+        return ! ($hasNonHouseholdContext && ! $hasHouseholdContext);
+    }
+
+    // BUG-05: SOP-010 (UPTD PPA) hanya untuk sinyal kekerasan/pelecehan; SOP-014 khusus ambulans/evakuasi
+    private function isPpaChunkCompatible(string $docKey, string $lowerChronology): bool
+    {
         if ($docKey === 'SOP-014') {
             return $this->containsAny($lowerChronology, ['ambulans', 'evakuasi', 'rujukan terpadu', 'jemput pasien']);
         }
+        if ($docKey !== 'SOP-010') {
+            return true;
+        }
 
+        return $this->containsAny($lowerChronology, [
+            'kdrt', 'kekerasan', 'seksual', 'pelecehan', 'pencabulan', 'cabul',
+            'dipukul', 'memukul', 'mukulin', 'kasar', 'aniaya', 'bully', 'dibully',
+            'perundungan', 'uptd', 'ppa', 'visum', 'rumah aman', 'asisten rumah tangga', 'melarang keluar',
+        ]) && ! $this->containsAny($lowerChronology, ['parkir', 'dikeroyok tetangga']);
+    }
+
+    // BUG-08: Sub-topik Pelayanan Kesehatan (JDIH-006, JDIH-007, SOP-004)
+    private function isHealthChunkCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
+        return $this->isHealthMalpracticeCompatible($docKey, $articleLabel, $lowerChronology)
+            && $this->isHealthBpjsCompatible($docKey, $articleLabel, $lowerChronology);
+    }
+
+    private function isHealthMalpracticeCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
         $isMalpracticeQuery = $this->containsAny($lowerChronology, [
             'salah memberikan obat', 'salah kasih obat', 'salah obat', 'malapraktik', 'alergi', 'kelalaian', 'kealpaan',
         ]);
@@ -614,164 +804,225 @@ class LegalRetrievalService
                 || str_starts_with($articleLabel, 'pasal 305')
                 || str_starts_with($articleLabel, 'pasal 440');
 
-            if ($isMalpracticeQuery && ! $isEmergencyQuery && $isIgdArticle) {
-                return false;
-            }
-            if ($isMalpracticeArticle && ! $isMalpracticeQuery) {
-                return false;
-            }
+            return ! (($isMalpracticeQuery && ! $isEmergencyQuery && $isIgdArticle)
+                || ($isMalpracticeArticle && ! $isMalpracticeQuery));
         }
 
+        return ! ($isMalpracticeQuery && ! $isEmergencyQuery && in_array($docKey, ['JDIH-007', 'SOP-004'], true));
+    }
+
+    private function isHealthBpjsCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
+        $isMalpracticeQuery = $this->containsAny($lowerChronology, [
+            'salah memberikan obat', 'salah kasih obat', 'salah obat', 'malapraktik', 'alergi', 'kelalaian', 'kealpaan',
+        ]);
+        $isEmergencyQuery = $this->containsAny($lowerChronology, [
+            'igd', 'ugd', 'gawat', 'darurat', 'uang muka', 'deposit', 'bayar dp', 'minta dp', 'serangan jantung', 'pertolongan pertama',
+        ]);
         if ($isMalpracticeQuery && ! $isEmergencyQuery && in_array($docKey, ['JDIH-007', 'SOP-004'], true)) {
             return false;
         }
 
         $isBpjsArrearsQuery = $this->containsAny($lowerChronology, ['menunggak', 'tunggakan', 'mandiri', 'pbpu', 'rehab']);
-        if ($docKey === 'JDIH-007') {
-            $isArrearsArticle = str_starts_with($articleLabel, 'pasal 42');
-            if ($isArrearsArticle && ! $isBpjsArrearsQuery) {
-                return false;
-            }
-            if ($isBpjsArrearsQuery && str_starts_with($articleLabel, 'pasal 8') && ! $this->containsAny($lowerChronology, ['pbi', 'fakir', 'miskin', 'tidak mampu'])) {
-                return false;
-            }
-        }
-        if ($docKey === 'SOP-004' && $isBpjsArrearsQuery && ! $isEmergencyQuery && ! $this->containsAny($lowerChronology, ['pbi', 'tidak mampu', 'sktm'])) {
+        if ($docKey === 'JDIH-007' && (
+            (str_starts_with($articleLabel, 'pasal 42') && ! $isBpjsArrearsQuery)
+            || ($isBpjsArrearsQuery
+                && str_starts_with($articleLabel, 'pasal 8')
+                && ! $this->containsAny($lowerChronology, ['pbi', 'fakir', 'miskin', 'tidak mampu']))
+        )) {
             return false;
         }
 
-        // 4. BUG-08: Sub-topik Lalu Lintas & Jalan Rusak (JDIH-008 & SOP-005)
+        return ! ($docKey === 'SOP-004'
+            && $isBpjsArrearsQuery
+            && ! $isEmergencyQuery
+            && ! $this->containsAny($lowerChronology, ['pbi', 'tidak mampu', 'sktm']));
+    }
+
+    // BUG-08: Sub-topik Lalu Lintas & Jalan Rusak (JDIH-008 & SOP-005)
+    private function isTrafficChunkCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
         $isHitAndRunQuery = $this->containsAny($lowerChronology, ['tabrak lari', 'ditabrak', 'menabrak', 'kabur']);
         $isDamagedRoadQuery = $this->containsAny($lowerChronology, ['jalan rusak', 'berlubang', 'bolong', 'penyelenggara jalan', 'rambu', 'dinas', 'drainase', 'banjir']);
+
         if ($docKey === 'JDIH-008') {
             $isHitAndRunArticle = str_starts_with($articleLabel, 'pasal 231') || str_starts_with($articleLabel, 'pasal 312');
 
-            if ($isHitAndRunArticle && ! $isHitAndRunQuery) {
-                return false;
-            }
-            if ($isHitAndRunQuery && ! $isDamagedRoadQuery && ! $isHitAndRunArticle) {
-                return false;
-            }
-        }
-        if ($docKey === 'SOP-005' && $isHitAndRunQuery && ! $isDamagedRoadQuery) {
-            return false;
+            return ! (($isHitAndRunArticle && ! $isHitAndRunQuery)
+                || ($isHitAndRunQuery && ! $isDamagedRoadQuery && ! $isHitAndRunArticle));
         }
 
-        // 5. BUG-08: Sub-topik Ketenagakerjaan (JDIH-012, JDIH-013, JDIH-014)
-        if ($docKey === 'JDIH-012') {
-            if (str_starts_with($articleLabel, 'pasal 15') && ! $this->containsAny($lowerChronology, ['pkwt', 'kontrak', 'kompensasi'])) {
-                return false;
-            }
-            if (str_starts_with($articleLabel, 'pasal 31') && ! $this->containsAny($lowerChronology, ['lembur', 'waktu kerja'])) {
-                return false;
-            }
-            $isPhkArticle = str_starts_with($articleLabel, 'pasal 37')
-                || str_starts_with($articleLabel, 'pasal 39')
-                || str_starts_with($articleLabel, 'pasal 40');
-            if ($isPhkArticle && ! $this->containsAny($lowerChronology, ['phk', 'dipecat', 'pemutusan', 'pesangon', 'bipartit'])) {
-                return false;
-            }
+        return ! ($docKey === 'SOP-005' && $isHitAndRunQuery && ! $isDamagedRoadQuery);
+    }
+
+    // BUG-08: Sub-topik Ketenagakerjaan (JDIH-012, JDIH-013, JDIH-014)
+    /**
+     * @param  array{doc_key: string, article_label: string, lower_chronology: string, sanction_query: bool}  $context
+     */
+    private function isEmploymentChunkCompatible(array $context): bool
+    {
+        return $this->isManpowerContractCompatible($context['doc_key'], $context['article_label'], $context['lower_chronology'])
+            && $this->isManpowerThrCompatible($context)
+            && $this->isManpowerHarassmentCompatible($context['doc_key'], $context['article_label'], $context['lower_chronology']);
+    }
+
+    private function isManpowerContractCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
+        if ($docKey !== 'JDIH-012') {
+            return true;
         }
 
-        if ($docKey === 'JDIH-013') {
-            $isThrArticle = str_starts_with($articleLabel, 'pasal 9') || str_starts_with($articleLabel, 'pasal 78');
-            if ($isThrArticle && ! $this->containsAny($lowerChronology, ['thr', 'tunjangan hari raya', 'lebaran'])) {
-                return false;
-            }
-            if (str_starts_with($articleLabel, 'pasal 65') && ! $this->containsAny($lowerChronology, ['potong', 'pemotongan', 'dipotong'])) {
-                return false;
-            }
-            if (str_starts_with($articleLabel, 'pasal 79') && (! $sanctionQuery || ! $this->containsAny($lowerChronology, ['umr', 'umk', 'ump', 'minimum', 'lebih rendah']))) {
-                return false;
-            }
+        $isPhkArticle = str_starts_with($articleLabel, 'pasal 37')
+            || str_starts_with($articleLabel, 'pasal 39')
+            || str_starts_with($articleLabel, 'pasal 40');
+
+        return ! ((str_starts_with($articleLabel, 'pasal 15') && ! $this->containsAny($lowerChronology, ['pkwt', 'kontrak', 'kompensasi']))
+            || (str_starts_with($articleLabel, 'pasal 31') && ! $this->containsAny($lowerChronology, ['lembur', 'waktu kerja']))
+            || ($isPhkArticle && ! $this->containsAny($lowerChronology, ['phk', 'dipecat', 'pemutusan', 'pesangon', 'bipartit'])));
+    }
+
+    /**
+     * @param  array{doc_key: string, article_label: string, lower_chronology: string, sanction_query: bool}  $context
+     */
+    private function isManpowerThrCompatible(array $context): bool
+    {
+        $docKey = $context['doc_key'];
+        if ($docKey !== 'JDIH-013') {
+            return true;
         }
 
-        if ($docKey === 'JDIH-014' && str_starts_with($articleLabel, 'pasal 28')) {
-            $hasHarassmentSignal = $this->containsAny($lowerChronology, ['pelecehan', 'seksual', 'kesusilaan']);
-            $hasWorkplaceContext = $this->containsAny($lowerChronology, ['atasan', 'kantor', 'bekerja', 'tempat kerja', 'perusahaan', 'karyawan', 'pekerja']);
-            if (! $hasHarassmentSignal || ! $hasWorkplaceContext) {
-                return false;
-            }
+        $articleLabel = $context['article_label'];
+        $lowerChronology = $context['lower_chronology'];
+        $sanctionQuery = $context['sanction_query'];
+        $isThrArticle = str_starts_with($articleLabel, 'pasal 9') || str_starts_with($articleLabel, 'pasal 78');
+
+        return ! (($isThrArticle && ! $this->containsAny($lowerChronology, ['thr', 'tunjangan hari raya', 'lebaran']))
+            || (str_starts_with($articleLabel, 'pasal 65') && ! $this->containsAny($lowerChronology, ['potong', 'pemotongan', 'dipotong']))
+            || (str_starts_with($articleLabel, 'pasal 79') && (! $sanctionQuery || ! $this->containsAny($lowerChronology, ['umr', 'umk', 'ump', 'minimum', 'lebih rendah']))));
+    }
+
+    private function isManpowerHarassmentCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
+        return $docKey !== 'JDIH-014'
+            || ! str_starts_with($articleLabel, 'pasal 28')
+            || ($this->containsAny($lowerChronology, ['pelecehan', 'seksual', 'kesusilaan'])
+                && $this->containsAny($lowerChronology, ['atasan', 'kantor', 'bekerja', 'tempat kerja', 'perusahaan', 'karyawan', 'pekerja']));
+    }
+
+    // BUG-08: Sub-topik Pertanahan & Waris (JDIH-015, SOP-008, SOP-018)
+    private function isLandChunkCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
+        return $this->isWarisSopCompatible($docKey, $lowerChronology)
+            && $this->isLandPurchaseCompatible($docKey, $articleLabel, $lowerChronology);
+    }
+
+    private function isWarisSopCompatible(string $docKey, string $lowerChronology): bool
+    {
+        if ($docKey !== 'SOP-018') {
+            return true;
         }
 
-        // 6. BUG-08: Sub-topik Pertanahan & Waris (JDIH-015, SOP-008, SOP-018)
-        if ($docKey === 'SOP-018') {
-            return $this->containsAny($lowerChronology, ['waris', 'warisan', 'pewaris', 'peninggalan', 'wasiat', 'hibah']);
-        }
+        return $this->containsAny($lowerChronology, ['waris', 'warisan', 'pewaris', 'peninggalan', 'wasiat', 'hibah']);
+    }
+
+    private function isLandPurchaseCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
         $isDeveloperPurchaseQuery = $this->containsAny($lowerChronology, ['developer', 'pengembang', 'kavling', 'jual beli', 'ajb', 'ppat']);
         if ($docKey === 'JDIH-015') {
-            if (str_starts_with($articleLabel, 'pasal 57') && ! $this->containsAny($lowerChronology, ['hilang', 'ilang', 'rusak', 'kehilangan', 'pengganti'])) {
-                return false;
-            }
             $isPurchaseArticle = str_starts_with($articleLabel, 'pasal 37') || str_starts_with($articleLabel, 'pasal 40');
-            if ($isPurchaseArticle && ! $isDeveloperPurchaseQuery) {
-                return false;
-            }
-            if ($isDeveloperPurchaseQuery && str_starts_with($articleLabel, 'pasal 18') && ! $this->containsAny($lowerChronology, ['batas', 'patok', 'serobot', 'tetangga'])) {
-                return false;
-            }
-        }
-        if ($docKey === 'SOP-008' && $isDeveloperPurchaseQuery && ! $this->containsAny($lowerChronology, ['batas', 'patok', 'serobot', 'tetangga', 'desa', 'kelurahan'])) {
-            return false;
+
+            return ! ((str_starts_with($articleLabel, 'pasal 57') && ! $this->containsAny($lowerChronology, ['hilang', 'ilang', 'rusak', 'kehilangan', 'pengganti']))
+                || ($isPurchaseArticle && ! $isDeveloperPurchaseQuery)
+                || ($isDeveloperPurchaseQuery
+                    && str_starts_with($articleLabel, 'pasal 18')
+                    && ! $this->containsAny($lowerChronology, ['batas', 'patok', 'serobot', 'tetangga'])));
         }
 
-        // 7. BUG-06 & BUG-08: Sub-topik Perlindungan Konsumen, Data Pribadi, Pinjol, dan POJK (JDIH-021, JDIH-017, SOP-009, JDIH-018)
-        if ($docKey === 'JDIH-017') {
-            $hasPersonalDataSignal = $this->containsAny($lowerChronology, [
+        return ! ($docKey === 'SOP-008'
+            && $isDeveloperPurchaseQuery
+            && ! $this->containsAny($lowerChronology, ['batas', 'patok', 'serobot', 'tetangga', 'desa', 'kelurahan']));
+    }
+
+    // BUG-06 & BUG-08: Perlindungan Konsumen, Data Pribadi, Pinjol, dan POJK
+    /**
+     * @param  array{doc_key: string, article_label: string, lower_chronology: string, sanction_query: bool}  $context
+     */
+    private function isConsumerChunkCompatible(array $context): bool
+    {
+        return $this->isPersonalDataChunkCompatible($context['doc_key'], $context['lower_chronology'])
+            && $this->isMarketplaceChunkCompatible($context)
+            && $this->isFintechChunkCompatible($context['doc_key'], $context['lower_chronology']);
+    }
+
+    private function isPersonalDataChunkCompatible(string $docKey, string $lowerChronology): bool
+    {
+        return $docKey !== 'JDIH-017'
+            || $this->containsAny($lowerChronology, [
                 'data pribadi', 'data', 'pdp', 'sebar', 'menyebarkan', 'mengungkapkan',
                 'foto pribadi', 'foto ktp', 'kontak', 'pinjol', 'privasi', 'bocor',
             ]);
-            if (! $hasPersonalDataSignal) {
-                return false;
-            }
-        }
-        if ($docKey === 'JDIH-021') {
-            $isOrderFraudArticle = str_starts_with($articleLabel, 'pasal 16') || str_starts_with($articleLabel, 'pasal 62 ayat (2)');
-            $isOrderFraudQuery = $this->containsAny($lowerChronology, ['pesanan', 'marketplace', 'belanja', 'dikirim', 'ditransfer', 'developer', 'kavling']);
-            if ($isOrderFraudArticle && ! $isOrderFraudQuery) {
-                return false;
-            }
-            if (str_starts_with($articleLabel, 'pasal 62 ayat (1)') && (! $sanctionQuery || ! $this->containsAny($lowerChronology, ['cacat', 'rusak', 'ganti rugi', 'toko', 'konsumen', 'barang']))) {
-                return false;
-            }
+    }
+
+    /**
+     * @param  array{doc_key: string, article_label: string, lower_chronology: string, sanction_query: bool}  $context
+     */
+    private function isMarketplaceChunkCompatible(array $context): bool
+    {
+        $docKey = $context['doc_key'];
+        if ($docKey !== 'JDIH-021') {
+            return true;
         }
 
-        if (in_array($docKey, ['SOP-009', 'JDIH-018'], true)) {
-            $hasFintechOrPdpSignal = $this->containsAny($lowerChronology, [
+        $articleLabel = $context['article_label'];
+        $lowerChronology = $context['lower_chronology'];
+        $sanctionQuery = $context['sanction_query'];
+        $isOrderFraudArticle = str_starts_with($articleLabel, 'pasal 16') || str_starts_with($articleLabel, 'pasal 62 ayat (2)');
+        $isOrderFraudQuery = $this->containsAny($lowerChronology, ['pesanan', 'marketplace', 'belanja', 'dikirim', 'ditransfer', 'developer', 'kavling']);
+
+        return ! (($isOrderFraudArticle && ! $isOrderFraudQuery)
+            || (str_starts_with($articleLabel, 'pasal 62 ayat (1)')
+                && (! $sanctionQuery || ! $this->containsAny($lowerChronology, ['cacat', 'rusak', 'ganti rugi', 'toko', 'konsumen', 'barang']))));
+    }
+
+    private function isFintechChunkCompatible(string $docKey, string $lowerChronology): bool
+    {
+        return ! in_array($docKey, ['SOP-009', 'JDIH-018'], true)
+            || $this->containsAny($lowerChronology, [
                 'pinjol', 'pinjaman online', 'fintech', 'ojk', 'collector', 'penagih',
                 'penagihan', 'kredit', 'jasa keuangan', 'data pribadi', 'sebar data', 'sebar foto',
             ]);
-            if (! $hasFintechOrPdpSignal) {
-                return false;
-            }
+    }
+
+    // BUG-03: UU Tipikor (JDIH-005) hanya untuk konteks korupsi/suap/gratifikasi/pungli/pemotongan pejabat
+    private function isTipikorChunkCompatible(string $docKey, string $articleLabel, string $lowerChronology): bool
+    {
+        if ($docKey !== 'JDIH-005') {
+            return true;
         }
 
-        // 8. BUG-03: UU Tipikor (JDIH-005) hanya untuk konteks korupsi, suap, gratifikasi, pungli, atau pemotongan oleh pejabat/aparat/desa (bukan limbah pabrik atau gaji UMR swasta)
-        if ($docKey === 'JDIH-005') {
-            $hasTipikorContext = $this->containsAny($lowerChronology, [
-                'korupsi', 'suap', 'gratifikasi', 'pungli', 'pungutan', 'pemerasan', 'peras',
-                'uang rokok', 'uang pelicin', 'potongan', 'memotong', 'potong', 'dana desa',
-                'apbdes', 'apbd', 'anggaran', 'pegawai negeri', 'pns', 'pejabat', 'penyelenggara negara',
-                'kepala desa', 'kades', 'petugas', 'oknum', 'kelurahan', 'kecamatan', 'disdukcapil', 'rt', 'rw',
-            ]);
-            if (! $hasTipikorContext) {
-                return false;
-            }
-            if (str_starts_with($articleLabel, 'pasal 3') && ! $this->containsAny($lowerChronology, ['korupsi', 'dana desa', 'apbdes', 'apbd', 'anggaran', 'keuangan negara', 'kepala desa', 'kades'])) {
-                return false;
-            }
+        $hasTipikorContext = $this->containsAny($lowerChronology, [
+            'korupsi', 'suap', 'gratifikasi', 'pungli', 'pungutan', 'pemerasan', 'peras',
+            'uang rokok', 'uang pelicin', 'potongan', 'memotong', 'potong', 'dana desa',
+            'apbdes', 'apbd', 'anggaran', 'pegawai negeri', 'pns', 'pejabat', 'penyelenggara negara',
+            'kepala desa', 'kades', 'petugas', 'oknum', 'kelurahan', 'kecamatan', 'disdukcapil', 'rt', 'rw',
+        ]);
+        if (! $hasTipikorContext) {
+            return false;
         }
 
-        // 9. BUG-06: Pemotongan Bansos/BLT tidak boleh menyeret SOP BPJS (SOP-004), Posbakum (SOP-006), atau SKTM (SOP-013) kecuali ditanyakan
+        return ! (str_starts_with($articleLabel, 'pasal 3')
+            && ! $this->containsAny($lowerChronology, ['korupsi', 'dana desa', 'apbdes', 'apbd', 'anggaran', 'keuangan negara', 'kepala desa', 'kades']));
+    }
+
+    // BUG-06: Pemotongan Bansos/BLT tidak boleh menyeret SOP BPJS/Posbakum/SKTM kecuali ditanyakan
+    private function isBansosChunkCompatible(string $docKey, string $lowerChronology): bool
+    {
         $isBansosCutQuery = $this->containsAny($lowerChronology, ['blt', 'bansos', 'bantuan sosial'])
             && $this->containsAny($lowerChronology, ['potong', 'memotong', 'dipotong']);
-        if ($isBansosCutQuery && in_array($docKey, ['SOP-004', 'SOP-006', 'SOP-013', 'JDIH-010', 'JDIH-011'], true)) {
-            if (! $this->containsAny($lowerChronology, ['pengacara', 'advokat', 'posbakum', 'sktm', 'bpjs', 'rumah sakit'])) {
-                return false;
-            }
-        }
 
-        return true;
+        return ! ($isBansosCutQuery
+            && in_array($docKey, ['SOP-004', 'SOP-006', 'SOP-013', 'JDIH-010', 'JDIH-011'], true)
+            && ! $this->containsAny($lowerChronology, ['pengacara', 'advokat', 'posbakum', 'sktm', 'bpjs', 'rumah sakit']));
     }
 
     /**
@@ -854,56 +1105,61 @@ class LegalRetrievalService
 
         $notices = [];
         foreach ($revokedDocs as $doc) {
-            $matched = false;
-            $docNumberLower = mb_strtolower($doc['document_number'], 'UTF-8');
-            if ($docNumberLower !== '' && str_contains($lowerChronology, $docNumberLower)) {
-                $matched = true;
-            }
-
-            // Cocokkan pola singkat seperti "perpres 87/2016", "perpres 87 tahun 2016", "uu 31/2014", "saber pungli"
-            if (! $matched && preg_match('/\b(uu|pp|perpres|permen|perda|pojk)\s*(?:no\.?\s*)?(\d+)\s*(?:tahun\s*|\/)\s*(\d{4})\b/iu', $docNumberLower, $m)) {
-                $shortA = $m[1].' '.$m[2].'/'.$m[3];
-                $shortB = $m[1].' '.$m[2].' tahun '.$m[3];
-                $shortC = $m[1].' nomor '.$m[2].' tahun '.$m[3];
-                if (str_contains($lowerChronology, $shortA)
-                    || str_contains($lowerChronology, $shortB)
-                    || str_contains($lowerChronology, $shortC)
-                ) {
-                    $matched = true;
-                }
-            }
-
-            if (! $matched && str_contains($docNumberLower, '87 tahun 2016') && str_contains($lowerChronology, 'saber pungli')) {
-                $matched = true;
-            }
-
-            if ($matched) {
-                $replacement = $doc['dicabut_oleh'] !== ''
-                    ? " oleh {$doc['dicabut_oleh']}"
-                    : '';
-                $notices[] = sprintf(
-                    'Catatan arsip: %s (%s) berstatus dicabut%s sehingga tidak lagi digunakan sebagai rujukan utama.',
-                    $doc['document_name'],
-                    $doc['document_number'],
-                    $replacement
-                );
+            if ($this->matchesRevokedDoc($lowerChronology, mb_strtolower($doc['document_number'], 'UTF-8'))) {
+                $notices[] = $this->buildRevokedNotice($doc);
             }
         }
 
         return array_values(array_unique($notices));
     }
 
+    private function matchesRevokedDoc(string $lowerChronology, string $docNumberLower): bool
+    {
+        return $this->matchesDocumentNumber($lowerChronology, $docNumberLower)
+            || $this->matchesShortRegulationPattern($lowerChronology, $docNumberLower)
+            || (str_contains($docNumberLower, '87 tahun 2016') && str_contains($lowerChronology, 'saber pungli'));
+    }
+
+    private function matchesDocumentNumber(string $lowerChronology, string $docNumberLower): bool
+    {
+        return $docNumberLower !== '' && str_contains($lowerChronology, $docNumberLower);
+    }
+
+    // Cocokkan pola singkat seperti "perpres 87/2016", "perpres 87 tahun 2016", "uu 31/2014", "saber pungli"
+    private function matchesShortRegulationPattern(string $lowerChronology, string $docNumberLower): bool
+    {
+        if (! preg_match('/\b(uu|pp|perpres|permen|perda|pojk)\s*(?:no\.?\s*)?(\d+)\s*(?:tahun\s*|\/)\s*(\d{4})\b/iu', $docNumberLower, $m)) {
+            return false;
+        }
+        $shortA = $m[1].' '.$m[2].'/'.$m[3];
+        $shortB = $m[1].' '.$m[2].' tahun '.$m[3];
+        $shortC = $m[1].' nomor '.$m[2].' tahun '.$m[3];
+
+        return str_contains($lowerChronology, $shortA)
+            || str_contains($lowerChronology, $shortB)
+            || str_contains($lowerChronology, $shortC);
+    }
+
+    /**
+     * @param  array{document_name: string, document_number: string, dicabut_oleh: string}  $doc
+     */
+    private function buildRevokedNotice(array $doc): string
+    {
+        $replacement = $doc['dicabut_oleh'] !== '' ? " oleh {$doc['dicabut_oleh']}" : '';
+
+        return sprintf(
+            'Catatan arsip: %s (%s) berstatus dicabut%s sehingga tidak lagi digunakan sebagai rujukan utama.',
+            $doc['document_name'],
+            $doc['document_number'],
+            $replacement
+        );
+    }
+
     /**
      * @return array<string, mixed>
      */
-    private function buildChunkArray(
-        object $row,
-        float $score,
-        float $semanticScore,
-        float $keywordScore,
-        bool $isPrimary,
-        bool $linkedViaRujuk = false
-    ): array {
+    private function buildChunkArray(object $row, array $metrics): array
+    {
         return [
             'chunk_id' => (int) $row->id,
             'document_key' => (string) $row->document_key,
@@ -927,148 +1183,241 @@ class LegalRetrievalService
             'category' => (string) $row->category,
             'topic' => (string) ($row->topic ?? 'Umum'),
             'content' => (string) $row->content,
-            'score' => $score,
-            'semantic_score' => $semanticScore,
-            'keyword_score' => $keywordScore,
-            '_is_primary' => $isPrimary ? 1 : 0,
-            '_linked_via_rujuk_pasal' => $linkedViaRujuk,
+            'score' => $metrics['score'],
+            'semantic_score' => $metrics['semantic_score'],
+            'keyword_score' => $metrics['keyword_score'],
+            '_is_primary' => $metrics['is_primary'] ? 1 : 0,
+            '_linked_via_rujuk_pasal' => $metrics['linked_via_rujuk'] ?? false,
         ];
     }
 
     /**
-     * Aturan 7.2: setiap pasal norma yang ditemukan otomatis menarik pasal sanksinya lewat rujuk_pasal,
-     * dan pasal sanksi yang ditemukan juga menarik pasal norma yang dirujuknya bila belum ada di hasil.
-     *
      * @param  list<array<string, mixed>>  $selected
      * @param  list<object>  $activeRows
+     * @param  array{k?: int, sanction_query?: bool, lower_chronology?: string}  $options
      * @return list<array<string, mixed>>
      */
-    private function attachLinkedSanctionAndNormChunks(
-        array $selected,
-        array $activeRows,
-        int $k,
-        bool $sanctionQuery,
-        string $lowerChronology = ''
-    ): array {
+    private function attachLinkedSanctionAndNormChunks(array $selected, array $activeRows, array $options = []): array
+    {
         if (empty($selected) || empty($activeRows)) {
             return $selected;
         }
 
+        $sanctionQuery = (bool) ($options['sanction_query'] ?? false);
+        $k = (int) ($options['k'] ?? 0);
         $rowsByDoc = [];
         foreach ($activeRows as $row) {
             $rowsByDoc[(string) $row->document_key][] = $row;
         }
-
         $existingChunkIds = array_flip(array_column($selected, 'chunk_id'));
+        $linkContext = [
+            'reserved_chunk_ids' => $existingChunkIds,
+            'sanction_query' => $sanctionQuery,
+            'lower_chronology' => (string) ($options['lower_chronology'] ?? ''),
+        ];
+        $linkedToAdd = $this->collectLinkedChunks($selected, $rowsByDoc, $linkContext);
+        $selected = $this->appendOrReplaceLinkedChunks($selected, $linkedToAdd, [
+            'k' => $k,
+            'sanction_query' => $sanctionQuery,
+        ]);
+
+        return $this->sortChunksByScore($selected, $sanctionQuery);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $selected
+     * @param  array<string, list<object>>  $rowsByDoc
+     * @param  array{reserved_chunk_ids: array<int, mixed>, sanction_query: bool, lower_chronology: string}  $context
+     * @return array<int, array<string, mixed>>
+     */
+    private function collectLinkedChunks(array $selected, array $rowsByDoc, array $context): array
+    {
         $linkedToAdd = [];
-
+        $reservedChunkIds = $context['reserved_chunk_ids'];
         foreach ($selected as $idx => $item) {
-            // BUG-02: Hanya tarik pasal tertaut jika pasal induknya berada di posisi teratas atau memiliki skor kecocokan kuat
-            if ($idx > 1 && ((float) $item['score'] < 0.48 || (float) $item['keyword_score'] < 0.16)) {
+            $docRows = $rowsByDoc[(string) $item['document_key']] ?? [];
+            if (! $this->isLinkableSourceChunk($item, $idx) || empty($docRows)) {
                 continue;
             }
-            if ((float) $item['score'] < 0.42 || (float) $item['keyword_score'] < 0.12) {
+            $sanctionContext = [...$context, 'reserved_chunk_ids' => $reservedChunkIds];
+            $sanctionLinks = $this->collectSanctionLinks($item, $docRows, $sanctionContext);
+            $linkedToAdd += $sanctionLinks;
+            $reservedChunkIds += array_fill_keys(array_keys($sanctionLinks), true);
+            $normContext = [...$context, 'reserved_chunk_ids' => $reservedChunkIds];
+            $normLinks = $this->collectNormLinks($item, $docRows, $normContext);
+            $linkedToAdd += $normLinks;
+            $reservedChunkIds += array_fill_keys(array_keys($normLinks), true);
+        }
+
+        return $linkedToAdd;
+    }
+
+    /**
+     * BUG-02: Hanya tarik pasal tertaut jika pasal induknya berada di posisi teratas atau memiliki skor kecocokan kuat.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    private function isLinkableSourceChunk(array $item, int $idx): bool
+    {
+        if ($idx > 1 && ((float) $item['score'] < 0.48 || (float) $item['keyword_score'] < 0.16)) {
+            return false;
+        }
+
+        return (float) $item['score'] >= 0.42 && (float) $item['keyword_score'] >= 0.12;
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @param  list<object>  $docRows
+     * @param  array{reserved_chunk_ids: array<int, mixed>, sanction_query: bool, lower_chronology: string}  $context
+     * @return array<int, array<string, mixed>>
+     */
+    private function collectSanctionLinks(array $item, array $docRows, array $context): array
+    {
+        $pasalNomor = trim((string) ($item['pasal_nomor'] ?? ''));
+        if ($pasalNomor === '' && preg_match('/\bPasal\s+(\d+[A-Z]?)\b/iu', (string) $item['article_label'], $pm)) {
+            $pasalNomor = strtoupper(trim($pm[1]));
+        }
+        if ($pasalNomor === '') {
+            return [];
+        }
+        $normPattern = '/\bPasal\s+'.preg_quote($pasalNomor, '/').'\b/iu';
+        $additions = [];
+        foreach ($docRows as $candidateRow) {
+            $cid = (int) $candidateRow->id;
+            if (! $this->isEligibleLinkedRow($candidateRow, $context)) {
                 continue;
             }
-
-            $dKey = (string) $item['document_key'];
-            $docRows = $rowsByDoc[$dKey] ?? [];
-            if (empty($docRows)) {
-                continue;
+            $rujuk = trim((string) ($candidateRow->rujuk_pasal ?? ''));
+            if ((bool) ($candidateRow->is_ketentuan_pidana ?? false) && $rujuk !== '' && preg_match($normPattern, $rujuk)) {
+                $additions[$cid] = $this->buildLinkedChunk($item, $candidateRow, 0.01);
             }
+        }
 
-            // 1. Jika chunk adalah pasal norma (memiliki pasal_nomor), tarik pasal sanksi yang merujuknya via rujuk_pasal
-            $pasalNomor = trim((string) ($item['pasal_nomor'] ?? ''));
-            if ($pasalNomor === '' && preg_match('/\bPasal\s+(\d+[A-Z]?)\b/iu', (string) $item['article_label'], $pm)) {
-                $pasalNomor = strtoupper(trim($pm[1]));
-            }
+        return $additions;
+    }
 
-            if ($pasalNomor !== '') {
-                $normPattern = '/\bPasal\s+'.preg_quote($pasalNomor, '/').'\b/iu';
-                foreach ($docRows as $candidateRow) {
-                    $cid = (int) $candidateRow->id;
-                    if (isset($existingChunkIds[$cid]) || isset($linkedToAdd[$cid])) {
-                        continue;
-                    }
-                    if ($lowerChronology !== '' && ! $this->isChunkCompatibleWithChronology($candidateRow, $lowerChronology, $sanctionQuery)) {
-                        continue;
-                    }
-                    $rujuk = trim((string) ($candidateRow->rujuk_pasal ?? ''));
-                    if ((bool) ($candidateRow->is_ketentuan_pidana ?? false) && $rujuk !== '' && preg_match($normPattern, $rujuk)) {
-                        $linkedScore = min(1.0, round(max(0.26, (float) $item['score'] - 0.01), 4));
-                        $linkedToAdd[$cid] = $this->buildChunkArray(
-                            $candidateRow,
-                            $linkedScore,
-                            (float) $item['semantic_score'],
-                            (float) $item['keyword_score'],
-                            $this->isPrimaryReference($dKey),
-                            true
-                        );
-                    }
+    /**
+     * @param  array<string, mixed>  $item
+     * @param  list<object>  $docRows
+     * @param  array{reserved_chunk_ids: array<int, mixed>, sanction_query: bool, lower_chronology: string}  $context
+     * @return array<int, array<string, mixed>>
+     */
+    private function collectNormLinks(array $item, array $docRows, array $context): array
+    {
+        $rujukPasal = trim((string) ($item['rujuk_pasal'] ?? ''));
+        if ($rujukPasal === '' || ! preg_match_all('/\bPasal\s+(\d+[A-Z]?)\b/iu', $rujukPasal, $rm)) {
+            return [];
+        }
+        $additions = [];
+        foreach (array_unique($rm[1]) as $refPasalNum) {
+            foreach ($docRows as $candidateRow) {
+                $cid = (int) $candidateRow->id;
+                if (isset($additions[$cid]) || ! $this->isEligibleLinkedRow($candidateRow, $context)) {
+                    continue;
                 }
-            }
-
-            // 2. Jika chunk adalah pasal sanksi yang merujuk pasal norma via rujuk_pasal, tarik pasal norma terkaitnya
-            $rujukPasal = trim((string) ($item['rujuk_pasal'] ?? ''));
-            if ($rujukPasal !== '' && preg_match_all('/\bPasal\s+(\d+[A-Z]?)\b/iu', $rujukPasal, $rm)) {
-                foreach (array_unique($rm[1]) as $refPasalNum) {
-                    foreach ($docRows as $candidateRow) {
-                        $cid = (int) $candidateRow->id;
-                        if (isset($existingChunkIds[$cid]) || isset($linkedToAdd[$cid])) {
-                            continue;
-                        }
-                        if ($lowerChronology !== '' && ! $this->isChunkCompatibleWithChronology($candidateRow, $lowerChronology, $sanctionQuery)) {
-                            continue;
-                        }
-                        $candNum = trim((string) ($candidateRow->pasal_nomor ?? ''));
-                        if ($candNum !== '' && strcasecmp($candNum, $refPasalNum) === 0) {
-                            $linkedScore = min(1.0, round(max(0.26, (float) $item['score'] - 0.02), 4));
-                            $linkedToAdd[$cid] = $this->buildChunkArray(
-                                $candidateRow,
-                                $linkedScore,
-                                (float) $item['semantic_score'],
-                                (float) $item['keyword_score'],
-                                $this->isPrimaryReference($dKey),
-                                true
-                            );
-                            break;
-                        }
-                    }
+                $candNum = trim((string) ($candidateRow->pasal_nomor ?? ''));
+                if ($candNum !== '' && strcasecmp($candNum, $refPasalNum) === 0) {
+                    $additions[$cid] = $this->buildLinkedChunk($item, $candidateRow, 0.02);
+                    break;
                 }
             }
         }
 
+        return $additions;
+    }
+
+    /**
+     * @param  array{reserved_chunk_ids: array<int, mixed>, sanction_query: bool, lower_chronology: string}  $context
+     */
+    private function isEligibleLinkedRow(object $candidateRow, array $context): bool
+    {
+        $cid = (int) $candidateRow->id;
+        if (isset($context['reserved_chunk_ids'][$cid])) {
+            return false;
+        }
+
+        return $context['lower_chronology'] === ''
+            || $this->isChunkCompatibleWithChronology($candidateRow, $context['lower_chronology'], $context['sanction_query']);
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function buildLinkedChunk(array $item, object $candidateRow, float $scoreDeduction): array
+    {
+        return $this->buildChunkArray($candidateRow, [
+            'score' => min(1.0, round(max(0.26, (float) $item['score'] - $scoreDeduction), 4)),
+            'semantic_score' => (float) $item['semantic_score'],
+            'keyword_score' => (float) $item['keyword_score'],
+            'is_primary' => $this->isPrimaryReference((string) $item['document_key']),
+            'linked_via_rujuk' => true,
+        ]);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $selected
+     * @param  array<int, array<string, mixed>>  $linkedToAdd
+     * @param  array{k?: int, sanction_query?: bool}  $options
+     * @return list<array<string, mixed>>
+     */
+    private function appendOrReplaceLinkedChunks(array $selected, array $linkedToAdd, array $options): array
+    {
+        $k = (int) ($options['k'] ?? 0);
+        $sanctionQuery = (bool) ($options['sanction_query'] ?? false);
         foreach ($linkedToAdd as $linkedChunk) {
             if (count($selected) < $k) {
                 $selected[] = $linkedChunk;
 
                 continue;
             }
-
-            // Gantikan slot paling bawah yang bukan pasal tertaut dan bukan ketentuan pidana prioritas
-            $replaceIdx = null;
-            for ($i = count($selected) - 1; $i >= 1; $i--) {
-                $isProtected = ! empty($selected[$i]['_linked_via_rujuk_pasal'])
-                    || ($sanctionQuery && ! empty($selected[$i]['is_ketentuan_pidana']));
-                if (! $isProtected) {
-                    $replaceIdx = $i;
-                    break;
-                }
-            }
-
+            $replaceIdx = $this->findLinkedReplaceIndex($selected, $sanctionQuery);
             if ($replaceIdx !== null) {
                 $selected[$replaceIdx] = $linkedChunk;
             }
         }
 
+        return $selected;
+    }
+
+    /**
+     * Gantikan slot paling bawah yang bukan pasal tertaut dan bukan ketentuan pidana prioritas.
+     *
+     * @param  list<array<string, mixed>>  $selected
+     */
+    private function findLinkedReplaceIndex(array $selected, bool $sanctionQuery): ?int
+    {
+        for ($i = count($selected) - 1; $i >= 1; $i--) {
+            $isProtected = ! empty($selected[$i]['_linked_via_rujuk_pasal'])
+                || ($sanctionQuery && ! empty($selected[$i]['is_ketentuan_pidana']));
+            if (! $isProtected) {
+                return $i;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $chunks
+     * @return list<array<string, mixed>>
+     */
+    private function sortChunksByScore(array $chunks, bool $sanctionQuery): array
+    {
         usort(
-            $selected,
-            fn (array $a, array $b) => ($b['score'] <=> $a['score'])
-                ?: ((int) ($sanctionQuery && $b['is_ketentuan_pidana']) <=> (int) ($sanctionQuery && $a['is_ketentuan_pidana']))
-                ?: ($b['_is_primary'] <=> $a['_is_primary'])
+            $chunks,
+            fn (array $a, array $b): int => [
+                $b['score'],
+                (int) ($sanctionQuery && $b['is_ketentuan_pidana']),
+                (int) $b['_is_primary'],
+            ] <=> [
+                $a['score'],
+                (int) ($sanctionQuery && $a['is_ketentuan_pidana']),
+                (int) $a['_is_primary'],
+            ]
         );
 
-        return array_values($selected);
+        return array_values($chunks);
     }
 
     private function isPrimaryReference(string $docKey): bool

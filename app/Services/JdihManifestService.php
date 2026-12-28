@@ -9,18 +9,16 @@ class JdihManifestService
      */
     public function resolveManifestPath(?string $customPath = null): ?string
     {
-        if ($customPath !== null && is_file($customPath)) {
-            return $customPath;
-        }
+        $candidates = array_filter([
+            $customPath,
+            storage_path('app/private/jdih/jdih_manifest.csv'),
+            database_path('data/jdih_manifest.csv'),
+        ], fn (?string $path): bool => $path !== null);
 
-        $privateManifest = storage_path('app/private/jdih/jdih_manifest.csv');
-        if (is_file($privateManifest)) {
-            return $privateManifest;
-        }
-
-        $repoManifest = database_path('data/jdih_manifest.csv');
-        if (is_file($repoManifest)) {
-            return $repoManifest;
+        foreach ($candidates as $path) {
+            if (is_file($path)) {
+                return $path;
+            }
         }
 
         return null;
@@ -57,60 +55,93 @@ class JdihManifestService
             return [];
         }
 
-        $entries = [];
-        $headers = null;
-
         try {
-            while (($row = fgetcsv($handle, 0, ',', '"', '\\')) !== false) {
-                if ($headers === null) {
-                    $headers = array_map(
-                        fn ($h) => strtolower(trim(ltrim((string) $h, "\xEF\xBB\xBF"))),
-                        $row
-                    );
-
-                    continue;
-                }
-
-                if (count($row) < 6) {
-                    continue;
-                }
-
-                $assoc = [];
-                foreach ($headers as $idx => $col) {
-                    $assoc[$col] = trim((string) ($row[$idx] ?? ''));
-                }
-
-                $docKey = strtoupper($assoc['doc_key'] ?? '');
-                if ($docKey === '') {
-                    continue;
-                }
-
-                $status = strtolower($assoc['status'] ?? 'berlaku');
-                if (! in_array($status, ['berlaku', 'diubah', 'dicabut'], true)) {
-                    $status = 'berlaku';
-                }
-
-                $entries[$docKey] = [
-                    'doc_key' => $docKey,
-                    'jenis' => $assoc['jenis'] ?? 'Peraturan',
-                    'nomor' => $assoc['nomor'] ?? '',
-                    'tahun' => (int) ($assoc['tahun'] ?? 0),
-                    'judul' => $assoc['judul'] ?? $docKey,
-                    'kategori' => $assoc['kategori'] ?? 'Umum',
-                    'status' => $status,
-                    'diubah_oleh' => $assoc['diubah_oleh'] ?? '',
-                    'dicabut_oleh' => $assoc['dicabut_oleh'] ?? '',
-                    'url_halaman' => $assoc['url_halaman'] ?? '',
-                    'url_pdf' => $assoc['url_pdf'] ?? '',
-                    'tanggal_verifikasi' => $assoc['tanggal_verifikasi'] ?? '',
-                    'verifikator' => $assoc['verifikator'] ?? '',
-                ];
-            }
+            return $this->readEntries($handle);
         } finally {
             fclose($handle);
         }
+    }
+
+    /**
+     * @param  resource  $handle
+     * @return array<string, array<string, mixed>>
+     */
+    private function readEntries($handle): array
+    {
+        $headers = $this->readHeaders($handle);
+        if ($headers === null) {
+            return [];
+        }
+
+        $entries = [];
+        while (($row = fgetcsv($handle, 0, ',', '"', '\\')) !== false) {
+            $entry = $this->parseRow($row, $headers);
+            if ($entry !== null) {
+                $entries[$entry['doc_key']] = $entry;
+            }
+        }
 
         return $entries;
+    }
+
+    /**
+     * @param  resource  $handle
+     * @return list<string>|null
+     */
+    private function readHeaders($handle): ?array
+    {
+        $row = fgetcsv($handle, 0, ',', '"', '\\');
+        if ($row === false) {
+            return null;
+        }
+
+        return array_map(
+            fn ($header) => strtolower(trim(ltrim((string) $header, "\xEF\xBB\xBF"))),
+            $row
+        );
+    }
+
+    /**
+     * @param  list<string|null>  $row
+     * @param  list<string>  $headers
+     * @return array<string, mixed>|null
+     */
+    private function parseRow(array $row, array $headers): ?array
+    {
+        if (count($row) < 6) {
+            return null;
+        }
+
+        $assoc = [];
+        foreach ($headers as $idx => $col) {
+            $assoc[$col] = trim((string) ($row[$idx] ?? ''));
+        }
+
+        $docKey = strtoupper($assoc['doc_key'] ?? '');
+        if ($docKey === '') {
+            return null;
+        }
+
+        $status = strtolower($assoc['status'] ?? 'berlaku');
+        if (! in_array($status, ['berlaku', 'diubah', 'dicabut'], true)) {
+            $status = 'berlaku';
+        }
+
+        return [
+            'doc_key' => $docKey,
+            'jenis' => $assoc['jenis'] ?? 'Peraturan',
+            'nomor' => $assoc['nomor'] ?? '',
+            'tahun' => (int) ($assoc['tahun'] ?? 0),
+            'judul' => $assoc['judul'] ?? $docKey,
+            'kategori' => $assoc['kategori'] ?? 'Umum',
+            'status' => $status,
+            'diubah_oleh' => $assoc['diubah_oleh'] ?? '',
+            'dicabut_oleh' => $assoc['dicabut_oleh'] ?? '',
+            'url_halaman' => $assoc['url_halaman'] ?? '',
+            'url_pdf' => $assoc['url_pdf'] ?? '',
+            'tanggal_verifikasi' => $assoc['tanggal_verifikasi'] ?? '',
+            'verifikator' => $assoc['verifikator'] ?? '',
+        ];
     }
 
     /**

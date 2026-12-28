@@ -14,7 +14,7 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     @endif
 </head>
-<body class="stitch-liquid-body has-mobile-tabbar min-h-screen overflow-x-hidden bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
+<body class="stitch-liquid-body has-mobile-tabbar min-h-screen overflow-x-clip bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
     <a
         href="#portal-main-content"
         class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-[#0066CC] focus:text-white focus:font-bold focus:shadow-lg"
@@ -33,7 +33,7 @@
         }
     @endphp
 
-    <div class="w-full overflow-x-hidden">
+    <div class="w-full overflow-x-clip">
         @include('partials.liquid-header', ['activeNav' => 'formulir-pengaduan'])
 
         <main id="portal-main-content" class="w-full pt-24 min-[641px]:pt-28 pb-10 min-[641px]:pb-14 bg-transparent relative min-h-[calc(100vh-280px)] stitch-print-full">
@@ -172,14 +172,14 @@
                             <input type="hidden" name="session_uuid" value="{{ $prefill['session_uuid'] ?? '' }}">
 
                             <!-- Clear Liquid Glass Segmented 3-Step Control -->
-                            <div class="liquid-glass p-1.5 rounded-[24px] min-[481px]:rounded-full grid grid-cols-1 min-[481px]:grid-cols-3 gap-1.5" role="tablist" aria-label="Tahapan Pengisian Formulir">
+                            <div class="liquid-glass p-1.5 rounded-[24px] min-[641px]:rounded-full grid grid-cols-1 min-[641px]:grid-cols-3 gap-1.5" role="tablist" aria-label="Tahapan Pengisian Formulir">
                                 <button
                                     type="button"
                                     id="tab-step-1"
                                     role="tab"
                                     aria-selected="{{ $initialStep === 1 ? 'true' : 'false' }}"
                                     aria-controls="step-content-1"
-                                    class="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[481px]:justify-start gap-2 transition-colors"
+                                    class="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[641px]:justify-start gap-2 transition-colors"
                                 >
                                     <span class="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0">1</span>
                                     <span>Identitas &amp; Privasi</span>
@@ -190,7 +190,7 @@
                                     role="tab"
                                     aria-selected="{{ $initialStep === 2 ? 'true' : 'false' }}"
                                     aria-controls="step-content-2"
-                                    class="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[481px]:justify-start gap-2 transition-colors"
+                                    class="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[641px]:justify-start gap-2 transition-colors"
                                 >
                                     <span class="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0">2</span>
                                     <span>Rincian Masalah</span>
@@ -201,7 +201,7 @@
                                     role="tab"
                                     aria-selected="{{ $initialStep === 3 ? 'true' : 'false' }}"
                                     aria-controls="step-content-3"
-                                    class="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[481px]:justify-start gap-2 transition-colors"
+                                    class="min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[641px]:justify-start gap-2 transition-colors"
                                 >
                                     <span class="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0">3</span>
                                     <span>Bukti &amp; Kirim</span>
@@ -620,8 +620,8 @@
             const form = document.getElementById('complaintForm');
             if (!form) return;
 
-            const activeTabClass = 'press-scale min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[481px]:justify-start gap-2 transition-colors bg-[#0066CC] text-white shadow-[0_4px_12px_rgba(0,102,204,0.22)]';
-            const inactiveTabClass = 'press-scale min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[481px]:justify-start gap-2 transition-colors text-[#333E52] hover:text-[#0B1020] hover:bg-white/70';
+            const activeTabClass = 'press-scale min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[641px]:justify-start gap-2 transition-colors bg-[#0066CC] text-white shadow-[0_4px_12px_rgba(0,102,204,0.22)]';
+            const inactiveTabClass = 'press-scale min-h-[44px] px-3.5 py-2 rounded-full text-xs font-bold flex items-center justify-center min-[641px]:justify-start gap-2 transition-colors text-[#333E52] hover:text-[#0B1020] hover:bg-white/70';
 
             let currentStep = Number(form.dataset.initialStep || 1);
 

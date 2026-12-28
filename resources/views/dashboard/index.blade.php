@@ -11,7 +11,7 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="dashboard-body">
-    <div id="dashboard" data-role="{{ $role }}" data-demo="{{ $demo ? 'true' : 'false' }}"><p role="status">Memuat dashboard BHIMA…</p></div>
+    <div id="dashboard" data-role="{{ $role }}" data-demo="{{ $demo ? 'true' : 'false' }}"><output class="block">Memuat dashboard BHIMA…</output></div>
     <noscript>Aktifkan JavaScript untuk menggunakan dashboard interaktif.</noscript>
 </body>
 </html>
