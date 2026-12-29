@@ -5,6 +5,7 @@ use App\Http\Controllers\ConsultationController;
 use App\Http\Controllers\DashboardDataController;
 use App\Http\Controllers\InternalAuthController;
 use App\Http\Controllers\PublicComplaintController;
+use App\Http\Controllers\PublicBudgetController; 
 use App\Http\Middleware\DashboardAccess;
 use Illuminate\Support\Facades\Route;
 
@@ -33,6 +34,12 @@ Route::post('/lacak/{tiket}/lengkapi', [ComplaintController::class, 'submitCompl
     ->middleware('throttle:10,1')
     ->where('tiket', 'BHM-[0-9]{4}-[A-Z0-9]{4,}')
     ->name('complaint.completeness');
+
+
+// Transparansi anggaran publik
+Route::get('/transparansi-anggaran', [PublicBudgetController::class, 'index'])
+    ->name('budget.public');
+~
 
 // Explicitly isolated demonstration. No operational records or authentication bypass.
 Route::get('/demo/{role}/{page?}', function (string $role, ?string $page = null) {
