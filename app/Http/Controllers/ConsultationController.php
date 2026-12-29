@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Announcement;
 use App\Services\Analysis\DeepSeekProvider;
 use App\Services\ComplaintService;
 use App\Services\JdihCatalogService;
@@ -12,6 +13,7 @@ use App\Services\LegalRetrievalService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
@@ -36,11 +38,13 @@ class ConsultationController extends Controller
         $stats = $this->knowledgeStats();
         $portalMetrics = $this->portalMetrics($stats);
         $topicDistribution = $this->topicDistribution();
+        $latestAnnouncements = $this->latestAnnouncements();
 
         return view('consultation.home', [
             'knowledgeStats' => $stats,
             'portalMetrics' => $portalMetrics,
             'topicDistribution' => $topicDistribution,
+            'latestAnnouncements' => $latestAnnouncements,
         ]);
     }
 
@@ -683,6 +687,28 @@ class ConsultationController extends Controller
             ];
         } catch (\Throwable) {
             return ['documents' => 0, 'jdih' => 0, 'sop' => 0, 'chunks' => 0];
+        }
+    }
+
+    /**
+     * Ambil maksimal 3 pengumuman resmi aktif terbaru (prioritas pinned) untuk halaman Beranda.
+     *
+     * @return Collection<int, Announcement>
+     */
+    private function latestAnnouncements(): Collection
+    {
+        try {
+            return Announcement::published()
+                ->pinnedFirst()
+                ->limit(3)
+                ->get();
+        } catch (\Throwable $e) {
+            Log::warning('Gagal memuat pengumuman resmi terbaru untuk beranda.', [
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+
+            return collect();
         }
     }
 

@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Admin\AnnouncementController as AdminAnnouncementController;
+use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\ComplaintController;
 use App\Http\Controllers\ConsultationController;
 use App\Http\Controllers\DashboardDataController;
@@ -53,6 +55,26 @@ Route::middleware(DashboardAccess::class)->group(function () {
     Route::get('/admin/konten/{key}/edit', [ServiceContentController::class, 'edit'])->name('services.edit');
     Route::put('/admin/konten/{key}', [ServiceContentController::class, 'store'])->name('services.update');
     Route::delete('/admin/konten/{key}', [ServiceContentController::class, 'destroy'])->name('services.destroy');
+});
+
+// Official announcements module (uses dedicated announcements table).
+Route::get('/pengumuman', [AnnouncementController::class, 'index'])->name('announcements.index');
+Route::get('/pengumuman/{slug}/lampiran', [AnnouncementController::class, 'download'])
+    ->where('slug', '[A-Za-z0-9-]+')
+    ->name('announcements.download');
+Route::get('/pengumuman/{slug}', [AnnouncementController::class, 'show'])
+    ->where('slug', '[A-Za-z0-9-]+')
+    ->name('announcements.show');
+
+Route::middleware(DashboardAccess::class)->prefix('admin/pengumuman')->name('admin.announcements.')->group(function () {
+    Route::get('/', [AdminAnnouncementController::class, 'index'])->name('index');
+    Route::get('/tambah', [AdminAnnouncementController::class, 'create'])->name('create');
+    Route::post('/', [AdminAnnouncementController::class, 'store'])->name('store');
+    Route::get('/{announcement}/edit', [AdminAnnouncementController::class, 'edit'])->whereNumber('announcement')->name('edit');
+    Route::put('/{announcement}', [AdminAnnouncementController::class, 'update'])->whereNumber('announcement')->name('update');
+    Route::patch('/{announcement}/status', [AdminAnnouncementController::class, 'updateStatus'])->whereNumber('announcement')->name('status');
+    Route::delete('/{announcement}', [AdminAnnouncementController::class, 'destroy'])->whereNumber('announcement')->name('destroy');
+    Route::patch('/{id}/pulihkan', [AdminAnnouncementController::class, 'restore'])->whereNumber('id')->name('restore');
 });
 
 // Explicitly isolated demonstration. No operational records or authentication bypass.
