@@ -1,0 +1,44 @@
+.search-trend svg {
+    width: 100%;
+    height: auto;
+    overflow: visible;
+}
+
+.search-trend-axis {
+    fill: #4A5366;
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.search-trend-grid {
+    stroke: #DCE4F0;
+    stroke-dasharray: 4 4;
+}
+
+.search-trend-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+}
+
+.search-trend-legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+}
+
+.search-trend-swatch {
+    inline-size: 12px;
+    block-size: 3px;
+    border-radius: 2px;
+    background: var(--series-color);
+}
+
+.search-trend table {
+    min-width: max-content;
+}

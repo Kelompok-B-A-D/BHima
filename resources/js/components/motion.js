@@ -19,7 +19,7 @@ export async function hideDiscreteElement(el) {
         return;
     }
 
-    el.setAttribute('data-closing', '');
+    el.dataset.closing = '';
     const animations = typeof el.getAnimations === 'function' ? el.getAnimations() : [];
     if (animations.length > 0) {
         await Promise.race([
@@ -28,15 +28,15 @@ export async function hideDiscreteElement(el) {
         ]);
     }
 
-    if (el.hasAttribute('data-closing')) {
-        el.removeAttribute('data-closing');
+    if ('closing' in el.dataset) {
+        delete el.dataset.closing;
         el.hidden = true;
     }
 }
 
 export function showDiscreteElement(el) {
     if (!el) return;
-    el.removeAttribute('data-closing');
+    delete el.dataset.closing;
     el.hidden = false;
 }
 
@@ -109,6 +109,42 @@ function initHeaderScrollFallback() {
     );
 
     syncHeader();
+}
+
+export function bindResponsiveSidebar({ rootEl, sidebarEl, toggleEl, scrimEl }) {
+    if (!rootEl || !sidebarEl || !toggleEl) return;
+
+    const mobileMq = window.matchMedia?.('(max-width: 900px)');
+
+    function syncInert() {
+        const isMobile = mobileMq ? mobileMq.matches : window.innerWidth <= 900;
+        sidebarEl.inert = isMobile && !rootEl.classList.contains('nav-open');
+    }
+
+    function setOpen(open) {
+        rootEl.classList.toggle('nav-open', open);
+        toggleEl.setAttribute('aria-expanded', String(open));
+        syncInert();
+    }
+
+    syncInert();
+
+    mobileMq?.addEventListener('change', () => {
+        if (!mobileMq.matches && rootEl.classList.contains('nav-open')) {
+            setOpen(false);
+        } else {
+            syncInert();
+        }
+    });
+
+    toggleEl.addEventListener('click', () => setOpen(!rootEl.classList.contains('nav-open')));
+    scrimEl?.addEventListener('click', () => setOpen(false));
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && rootEl.classList.contains('nav-open')) {
+            setOpen(false);
+            toggleEl.focus();
+        }
+    });
 }
 
 export function initBhimaMotion() {

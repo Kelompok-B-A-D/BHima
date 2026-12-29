@@ -14,7 +14,7 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     @endif
 </head>
-<body class="stitch-consultation-body has-mobile-tabbar min-h-screen overflow-x-hidden bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
+<body class="stitch-consultation-body has-mobile-tabbar min-h-screen overflow-x-clip bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
     <a
         href="#portal-main-content"
         class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2.5 focus:rounded-full focus:bg-[#0066CC] focus:text-white focus:font-bold focus:shadow-lg"
@@ -24,7 +24,7 @@
 
     <div
         id="consultation-app"
-        class="w-full overflow-x-hidden"
+        class="w-full overflow-x-clip"
         data-session-id="{{ $sessionUuid }}"
         data-max-length="{{ $maxChronologyLength }}"
         data-docs-count="{{ $knowledgeStats['documents'] }}"
@@ -56,13 +56,13 @@
                         </div>
                     </div>
 
-                    <div class="stitch-no-print grid grid-cols-2 min-[641px]:flex items-center gap-2.5 w-full min-[1008px]:w-auto shrink-0">
+                    <div class="stitch-no-print grid grid-cols-1 min-[420px]:grid-cols-2 min-[641px]:flex items-center gap-2.5 w-full min-[1008px]:w-auto shrink-0">
                         <button
                             type="button"
                             id="reset-session-btn"
                             command="show-modal"
                             commandfor="confirm-reset-session-dialog"
-                            class="btn-glass !min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-[641px]:text-sm"
+                            class="btn-glass !min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-[641px]:text-sm whitespace-nowrap"
                         >
                             <span class="material-symbols-outlined text-[18px] text-[#0066CC]" aria-hidden="true">restart_alt</span>
                             <span>Topik Baru</span>
@@ -70,7 +70,7 @@
                         <button
                             type="button"
                             onclick="window.print()"
-                            class="btn-glass !min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-[641px]:text-sm"
+                            class="btn-glass !min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 text-xs min-[641px]:text-sm whitespace-nowrap"
                         >
                             <span class="material-symbols-outlined text-[18px] text-[#333E52]" aria-hidden="true">print</span>
                             <span>Cetak Riwayat</span>
@@ -110,7 +110,7 @@
                         <!-- Scrollable Conversation Thread (Flat Crisp Surface, Zero Gradient) -->
                         <div
                             id="chat-messages"
-                            class="p-4 min-[641px]:p-6 space-y-5 min-[641px]:space-y-6 overflow-y-auto max-h-[60vh] min-[641px]:max-h-[640px] min-[1008px]:max-h-[680px] bg-[#F8FAFD]"
+                            class="p-4 min-[641px]:p-6 space-y-5 min-[641px]:space-y-6 overflow-y-auto max-h-[60dvh] min-[641px]:max-h-[640px] min-[1008px]:max-h-[680px] bg-[#F8FAFD]"
                             role="log"
                             aria-live="polite"
                             aria-label="Daftar pesan percakapan"
@@ -118,7 +118,7 @@
                             <!-- Timeline Divider -->
                             <div class="flex items-center justify-center gap-3 my-1 welcome-bubble">
                                 <div class="h-px bg-[#DCE4F0] flex-1"></div>
-                                <span class="px-3.5 py-1 bg-white border border-[#DCE4F0] rounded-full text-xs font-semibold text-[#4A5366] text-center">
+                                <span class="px-3.5 py-1 bg-white border border-[#DCE4F0] rounded-[16px] min-[481px]:rounded-full text-xs font-semibold text-[#4A5366] text-center">
                                     Sesi Konsultasi Aktif · Bahasa Indonesia Awam
                                 </span>
                                 <div class="h-px bg-[#DCE4F0] flex-1"></div>
@@ -147,10 +147,9 @@
                         </div>
 
                         <!-- Loading State Banner -->
-                        <div
+                        <output
                             id="chat-loading"
                             hidden
-                            role="status"
                             aria-live="assertive"
                             class="mx-4 min-[641px]:mx-6 my-2.5 p-4 bg-[#E6F0FC] border border-[#BFD7F5] rounded-[16px] flex items-center gap-3 text-[#005EB8]"
                         >
@@ -159,7 +158,21 @@
                                 <strong class="block font-bold text-[#0B1020]">Sedang mencocokkan pasal JDIH &amp; SOP layanan...</strong>
                                 <span class="text-[#4A5366] text-xs">Meringkas kronologi, mencari kemiripan pasal, lalu memverifikasi sitasi resmi</span>
                             </div>
-                        </div>
+                        </output>
+
+                        <!-- Fallback Mode Banner (PBI 3: Kuota Harian / Gangguan AI -> Katalog JDIH) -->
+                        <output
+                            id="chat-fallback-banner"
+                            hidden
+                            aria-live="polite"
+                            class="mx-4 min-[641px]:mx-6 my-2.5 p-4 bg-[#FEF3C7] border border-[#F5D07A] rounded-[16px] flex items-start gap-3 text-[#92400E]"
+                        >
+                            <span class="material-symbols-outlined text-[20px] text-[#92400E] shrink-0 mt-0.5" aria-hidden="true">library_books</span>
+                            <div class="text-xs min-[641px]:text-sm min-w-0 space-y-0.5">
+                                <strong class="block font-bold text-[#78350F]">Mode Katalog JDIH Aktif</strong>
+                                <span id="chat-fallback-banner-text" class="block leading-relaxed">Layanan analisis AI sedang dibatasi. Berikut rekomendasi pasal dari katalog JDIH.</span>
+                            </div>
+                        </output>
 
                         <!-- Error Banner -->
                         <div
@@ -172,11 +185,12 @@
                         <!-- CLEAR LIQUID GLASS INPUT DOCK (Control Layer, Zero Gradient) -->
                         <div class="stitch-no-print liquid-glass !border-x-0 !border-b-0 !shadow-none p-4 min-[641px]:p-5 space-y-3">
                             <!-- Suggested Quick Topics Pills -->
-                            <div id="quick-scenarios" class="flex items-center gap-2 overflow-x-auto pb-1.5 text-nowrap -mx-1 px-1">
-                                <span class="text-xs font-bold text-[#4A5366] uppercase tracking-wider shrink-0 flex items-center gap-1">
+                            <div class="space-y-2 min-[641px]:space-y-0 min-[641px]:flex min-[641px]:items-center min-[641px]:gap-2">
+                                <span class="text-xs font-bold text-[#4A5366] uppercase tracking-wider shrink-0 flex items-center gap-1 px-0.5">
                                     <span class="material-symbols-outlined text-[15px] text-[#0066CC]" aria-hidden="true">bolt</span>
                                     <span>Topik Cepat:</span>
                                 </span>
+                                <div id="quick-scenarios" class="flex items-center gap-2 overflow-x-auto pb-1.5 text-nowrap flex-1 min-w-0">
                                 <button
                                     type="button"
                                     data-scenario="Tetangga menggeser patok batas tanah pekarangan keluarga kami secara sepihak sejauh satu meter padahal kami memegang sertifikat hak milik (SHM) yang sah. Bagaimana prosedur mediasi sengketa batas tanah ini?"
@@ -217,6 +231,7 @@
                                     <span class="material-symbols-outlined text-[15px] text-[#0F766E]" aria-hidden="true">add_road</span>
                                     <span>Jalan rusak &amp; drainase banjir</span>
                                 </button>
+                                </div>
                             </div>
 
                             <!-- Input Bar -->
@@ -286,7 +301,7 @@
                                         Regulasi dan SOP terindeks yang terhubung dengan percakapan aktif.
                                     </p>
                                 </div>
-                                <span class="px-2.5 py-1 bg-[#E6F0FC] text-[#005EB8] text-[11px] font-bold rounded-full uppercase tracking-wider shrink-0">
+                                <span class="px-2.5 py-1 bg-[#E6F0FC] text-[#005EB8] text-xs font-bold rounded-full uppercase tracking-wider shrink-0">
                                     JDIH Terpadu
                                 </span>
                             </div>
@@ -303,7 +318,7 @@
                                     <span class="h-1 w-full bg-[#0066CC]" aria-hidden="true"></span>
                                     <div class="flex flex-1 flex-col gap-3 p-4">
                                         <div class="flex items-start justify-between gap-2">
-                                            <span class="inline-flex items-center gap-1.5 rounded-full bg-[#E6F0FC] px-2.5 py-1 text-[11px] font-bold text-[#005EB8]">
+                                            <span class="inline-flex items-center gap-1.5 rounded-full bg-[#E6F0FC] px-2.5 py-1 text-xs font-bold text-[#005EB8]">
                                                 <span class="h-1.5 w-1.5 rounded-full bg-[#FF7A59]" aria-hidden="true"></span>
                                                 <span>UU No. 24 Tahun 2013</span>
                                             </span>
@@ -314,7 +329,7 @@
                                             <p class="text-xs leading-relaxed text-[#4A5366]">Pasal 79A dan 95B menegaskan pengurusan dokumen kependudukan tidak dipungut biaya.</p>
                                         </div>
                                         <div class="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-                                            <span class="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-[#0066CC] px-4 text-xs font-bold text-white transition-colors group-hover:bg-[#0052A3]">
+                                            <span class="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-[#0066CC] px-4 text-xs font-bold text-white transition-colors group-hover:bg-[#0052A3]">
                                                 <span class="material-symbols-outlined text-[16px]" aria-hidden="true">visibility</span>
                                                 <span>Baca Pasal</span>
                                             </span>
@@ -338,12 +353,12 @@
                                                 <span class="material-symbols-outlined text-[20px]" aria-hidden="true">account_tree</span>
                                             </span>
                                             <div class="min-w-0 flex-1">
-                                                <span class="block text-[11px] font-bold uppercase tracking-wider text-[#0F766E]">SOP Layanan Publik</span>
+                                                <span class="block text-xs font-bold uppercase tracking-wider text-[#0F766E]">SOP Layanan Publik</span>
                                                 <h3 class="mt-0.5 text-sm font-bold leading-snug text-[#0B1020]">SOP Pengaduan Pungli &amp; Mediasi</h3>
                                                 <p class="mt-1 text-xs font-semibold text-[#4A5366]">Inspektorat Daerah · SOP-003</p>
                                             </div>
                                         </div>
-                                        <span class="mt-auto inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#CBD5E4] bg-[#F4F7FC] px-4 text-xs font-bold text-[#0B1020] transition-colors group-hover:bg-[#E6F0FC] group-hover:text-[#005EB8]">
+                                        <span class="mt-auto inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[#75849B] bg-[#F4F7FC] px-4 text-xs font-bold text-[#0B1020] transition-colors group-hover:bg-[#E6F0FC] group-hover:text-[#005EB8]">
                                             <span>Lihat Prosedur</span>
                                             <span class="material-symbols-outlined text-[16px]" aria-hidden="true">open_in_new</span>
                                         </span>
@@ -361,7 +376,7 @@
                                     <span class="h-1 w-full bg-[#1E3A8A]" aria-hidden="true"></span>
                                     <div class="p-4 flex flex-1 flex-col gap-2">
                                         <div class="flex items-start justify-between gap-2">
-                                            <span class="text-[11px] font-bold uppercase tracking-wider text-[#1E3A8A]">PP No. 24 Tahun 1997</span>
+                                            <span class="text-xs font-bold uppercase tracking-wider text-[#1E3A8A]">PP No. 24 Tahun 1997</span>
                                             <span class="material-symbols-outlined text-[18px] text-[#1E3A8A]" aria-hidden="true">fence</span>
                                         </div>
                                         <h3 class="text-base font-bold leading-snug text-[#0B1020]">Pendaftaran Tanah &amp; Batas</h3>
