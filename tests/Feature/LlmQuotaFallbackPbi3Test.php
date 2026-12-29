@@ -7,6 +7,7 @@ use App\Services\LegalAnalysisService;
 use App\Services\LegalRetrievalService;
 use App\Services\LlmQuotaService;
 use App\Services\Quota\LlmErrorRecord;
+use App\Services\Quota\LlmTokenUsage;
 use Carbon\Carbon;
 use Database\Seeders\LegalKnowledgeSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -583,9 +584,7 @@ class LlmQuotaFallbackPbi3Test extends TestCase
             errorCode: $longValue,
             sessionUuid: $longValue,
             affectsCircuit: false,
-            promptTokens: -10,
-            completionTokens: 25,
-            totalTokens: 0,
+            usage: new LlmTokenUsage(-10, 25, 0),
         ));
 
         $this->assertFalse($firstCircuit);

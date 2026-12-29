@@ -211,6 +211,84 @@
 
                 <!-- 3. ASYMMETRIC BENTO SHORTCUT CARDS (5 + 7 + 12 cols, Clean Content Surfaces) -->
                 <section class="max-w-[1200px] mx-auto w-full px-4 min-[641px]:px-6 py-8 min-[641px]:py-10" aria-label="Pintasan Layanan Utama">
+                        <!-- Pengumuman Resmi Terbaru (Dinamis dari basis data) -->
+                        <div class="mb-8 pb-8 border-b border-[#CCECE6]">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+                                <div>
+                                    <h3 class="font-headline text-xl font-semibold text-[#115E59]">
+                                        Pengumuman Resmi Terbaru
+                                    </h3>
+                                    <p class="text-xs sm:text-sm text-[#374151]">
+                                        Pemberitahuan resmi yang sedang aktif tayang untuk masyarakat (diprioritaskan pengumuman penting).
+                                    </p>
+                                </div>
+                                <a
+                                    href="{{ route('announcements.index') }}"
+                                    class="min-h-[44px] inline-flex items-center gap-1.5 text-sm text-[#0F766E] hover:text-[#115E59] font-bold shrink-0 transition-colors"
+                                >
+                                    <span>Lihat Semua Pengumuman</span>
+                                    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>
+                                </a>
+                            </div>
+
+                            @if(isset($latestAnnouncements) && $latestAnnouncements->count() > 0)
+                                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+                                    @foreach($latestAnnouncements as $announcement)
+                                        @php
+                                            $annCategoryStyle = match($announcement->category) {
+                                                'Transparansi Anggaran' => 'bg-[#E0F2FE] text-[#075985] border-[#bae6fd]',
+                                                'Penyuluhan Hukum' => 'bg-[#DCFCE7] text-[#166534] border-[#BBF7D0]',
+                                                'Regulasi Baru' => 'bg-[#FEF3C7] text-[#92400E] border-[#fde68a]',
+                                                default => 'bg-[#E6F5F2] text-[#0F766E] border-[#CCECE6]',
+                                            };
+                                        @endphp
+                                        <article class="bg-white rounded-2xl shadow-sm flex flex-col justify-between overflow-hidden border {{ $announcement->is_pinned ? 'border-[#F59E0B]' : 'border-[#CCECE6]' }}">
+                                            <div class="p-5 sm:p-6 flex flex-col gap-2.5">
+                                                <div class="flex items-center justify-between gap-2 flex-wrap">
+                                                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border {{ $annCategoryStyle }}">
+                                                        {{ $announcement->category }}
+                                                    </span>
+                                                    @if($announcement->is_pinned)
+                                                        <span class="px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-xs font-bold border border-[#FDE68A] inline-flex items-center gap-1">
+                                                            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">push_pin</span>
+                                                            Penting
+                                                        </span>
+                                                    @endif
+                                                </div>
+                                                <h4 class="font-headline text-lg sm:text-xl font-semibold text-[#1F2937] leading-snug break-words">
+                                                    <a href="{{ route('announcements.show', $announcement->slug) }}" class="hover:text-[#0F766E] transition-colors">
+                                                        {{ $announcement->title }}
+                                                    </a>
+                                                </h4>
+                                                <p class="text-sm text-[#374151] leading-relaxed break-words">
+                                                    {{ \Illuminate\Support\Str::limit($announcement->summary, 160) }}
+                                                </p>
+                                            </div>
+                                            <div class="px-5 sm:px-6 py-3.5 bg-[#F0FAF8] border-t border-[#CCECE6] flex items-center justify-between gap-2">
+                                                <span class="text-xs text-[#374151] font-semibold">
+                                                    {{ $announcement->published_at?->locale('id')->translatedFormat('d M Y') ?? 'Aktif' }}
+                                                </span>
+                                                <a
+                                                    href="{{ route('announcements.show', $announcement->slug) }}"
+                                                    class="min-h-[44px] inline-flex items-center gap-1 text-xs text-[#0F766E] hover:text-[#115E59] font-bold shrink-0"
+                                                >
+                                                    <span>Baca Pengumuman</span>
+                                                    <span class="material-symbols-outlined text-[17px]" aria-hidden="true">arrow_forward</span>
+                                                </a>
+                                            </div>
+                                        </article>
+                                    @endforeach
+                                </div>
+                            @else
+                                <div class="bg-white rounded-2xl border border-[#CCECE6] shadow-sm p-6 text-center space-y-2">
+                                    <p class="text-sm font-bold text-[#0F766E]">Belum ada pengumuman resmi yang sedang tayang</p>
+                                    <p class="text-xs sm:text-sm text-[#374151]">
+                                        Pemberitahuan resmi terbaru dari BHIMA akan tampil otomatis di bagian ini begitu dipublikasikan.
+                                    </p>
+                                </div>
+                            @endif
+                        </div>
+
                     <div class="grid grid-cols-1 min-[641px]:grid-cols-2 min-[1008px]:grid-cols-12 gap-5 min-[1008px]:gap-6">
                         <!-- Card 1: Tanya Asisten Hukum (5 cols) -->
                         <div class="surface-card card-interactive reveal-on-scroll min-[1008px]:col-span-5 p-6 min-[1008px]:p-7 flex flex-col justify-between">
@@ -297,7 +375,7 @@
                                             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">manage_search</span>
                                         </button>
                                     </div>
-                                    <div id="ticketStatusMsg" role="status" aria-live="polite" class="text-xs min-h-[1.25rem] text-[#4A5366]"></div>
+                                    <output id="ticketStatusMsg" aria-live="polite" class="block text-xs min-h-[1.25rem] text-[#4A5366]"></output>
                                 </form>
                             </div>
                         </div>

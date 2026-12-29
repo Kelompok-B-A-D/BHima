@@ -33,7 +33,7 @@ class ComplaintController extends Controller
 
     public function create(Request $request)
     {
-        $uuid = $this->resolveSessionUuid($request);
+        $uuid = $this->resolveConsultationUuid($request);
         $messageId = $request->filled('message_id') ? (int) $request->query('message_id') : null;
 
         $prefill = $this->complaints->prescreeningFor($uuid ?: null, $messageId);
@@ -52,6 +52,20 @@ class ComplaintController extends Controller
             'prefill' => $prefill,
             'categories' => self::CATEGORIES,
         ]);
+    }
+
+    private function resolveConsultationUuid(Request $request): string
+    {
+        $queryUuid = $request->query('session') ?: $request->query('session_id');
+        if ($queryUuid) {
+            return (string) $queryUuid;
+        }
+
+        if (! $request->hasSession()) {
+            return '';
+        }
+
+        return (string) $request->session()->get('bhima_consultation_session_uuid', '');
     }
 
     public function store(Request $request)
@@ -148,7 +162,7 @@ class ComplaintController extends Controller
                 'eval_ok' => $outcome === 'ok',
             ]);
     }
-    
+
     public function submitCompleteness(Request $request, string $tiket)
     {
         $data = $request->validate([

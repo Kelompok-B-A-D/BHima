@@ -19,7 +19,7 @@ export async function hideDiscreteElement(el) {
         return;
     }
 
-    el.setAttribute('data-closing', '');
+    el.dataset.closing = '';
     const animations = typeof el.getAnimations === 'function' ? el.getAnimations() : [];
     if (animations.length > 0) {
         await Promise.race([
@@ -28,15 +28,15 @@ export async function hideDiscreteElement(el) {
         ]);
     }
 
-    if (el.hasAttribute('data-closing')) {
-        el.removeAttribute('data-closing');
+    if ('closing' in el.dataset) {
+        delete el.dataset.closing;
         el.hidden = true;
     }
 }
 
 export function showDiscreteElement(el) {
     if (!el) return;
-    el.removeAttribute('data-closing');
+    delete el.dataset.closing;
     el.hidden = false;
 }
 

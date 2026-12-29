@@ -501,12 +501,12 @@
                                     <div>
                                         <label for="masukan" class="mb-2 block text-sm font-semibold text-slate-700">Masukan <span class="font-normal text-slate-500">(opsional)</span></label>
                                         <textarea id="masukan" name="masukan" rows="4" maxlength="1000"
-                                            class="w-full rounded-2xl border border-slate-300 bg-white p-4 text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-200"
+                                            class="w-full rounded-2xl border border-slate-300 bg-white p-4 text-slate-900 placeholder:text-slate-500 focus:border-blue-600 focus:ring-2 focus:ring-blue-200 focus-visible:outline-2 focus-visible:outline-blue-600"
                                             placeholder="Ceritakan pengalaman Anda atau saran perbaikan layanan...">{{ old('masukan') }}</textarea>
-                                        <p class="mt-1 text-right text-xs text-slate-400"><span id="evalCount">0</span> / 1000</p>
+                                        <p class="mt-1 text-right text-xs text-slate-600"><span id="evalCount">0</span> / 1000</p>
                                     </div>
 
-                                    <button type="submit" class="inline-flex items-center rounded-full bg-blue-600 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-300">
+                                    <button type="submit" class="inline-flex items-center rounded-full bg-blue-600 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-700 focus:ring-2 focus:ring-blue-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
                                         Kirim Evaluasi
                                     </button>
                                 </form>

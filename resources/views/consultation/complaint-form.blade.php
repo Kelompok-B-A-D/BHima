@@ -44,7 +44,7 @@
                 @php
                     $submitted = session('complaint_submitted');
                 @endphp
-                <section role="status" class="rounded-[24px] bg-[#DCFCE7] border border-[#BBF7D0] text-[#166534] p-5 min-[641px]:p-6 space-y-3">
+                <output class="block rounded-[24px] bg-[#DCFCE7] border border-[#BBF7D0] text-[#166534] p-5 min-[641px]:p-6 space-y-3">
                     <div class="flex items-start gap-3">
                         <span class="material-symbols-outlined text-[24px] shrink-0 mt-0.5" aria-hidden="true">check_circle</span>
                         <div class="space-y-1">
@@ -72,7 +72,7 @@
                             <span>Kembali ke Ruang Konsultasi</span>
                         </a>
                     </div>
-                </section>
+                </output>
             @endif
 
             <section class="surface-card hero-enter overflow-hidden">

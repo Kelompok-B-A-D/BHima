@@ -29,34 +29,13 @@ class LlmQuotaService
         }
 
         $now = $this->now();
-        $today = $now->toDateString();
-
         $row = DB::table('llm_daily_usage')
-            ->where('usage_date', $today)
+            ->where('usage_date', $now->toDateString())
             ->first();
 
-        if ($row && $row->circuit_open_until !== null) {
-            $openUntil = Carbon::parse((string) $row->circuit_open_until, $this->timezone());
-            if ($openUntil->gt($now)) {
-                return ['allowed' => false, 'reason' => self::REASON_CIRCUIT_OPEN];
-            }
-        }
+        $reason = $this->resolveBlockReason($row, $now, $estimatedTokens);
 
-        $tokensUsed = (int) ($row->tokens_used ?? 0);
-        $requestsUsed = (int) ($row->requests_used ?? 0);
-        $tokenLimit = max(0, (int) config('llm_quota.daily_token_limit', 200000));
-        $requestLimit = max(0, (int) config('llm_quota.daily_request_limit', 500));
-        $estimate = max(0, $estimatedTokens ?? (int) config('llm_quota.per_request_token_cap', 3000));
-
-        if ($tokenLimit > 0 && ($tokensUsed + $estimate) > $tokenLimit) {
-            return ['allowed' => false, 'reason' => self::REASON_QUOTA_EXCEEDED];
-        }
-
-        if ($requestLimit > 0 && $requestsUsed >= $requestLimit) {
-            return ['allowed' => false, 'reason' => self::REASON_QUOTA_EXCEEDED];
-        }
-
-        return ['allowed' => true, 'reason' => null];
+        return ['allowed' => $reason === null, 'reason' => $reason];
     }
 
     /**
@@ -179,78 +158,18 @@ class LlmQuotaService
         }
 
         $now = $this->now();
-        $today = $now->toDateString();
-        $timestamp = $now->toDateTimeString();
-        $threshold = max(1, (int) config('llm_quota.circuit_failure_threshold', 3));
-        $cooldownMinutes = max(1, (int) config('llm_quota.circuit_cooldown_minutes', 5));
-        $circuitOpened = false;
 
         try {
-            DB::transaction(function () use (
-                $error,
-                $today,
-                $timestamp,
-                $now,
-                $threshold,
-                $cooldownMinutes,
-                &$circuitOpened
-            ) {
-                $this->ensureDailyRow($today, $timestamp);
-
-                $row = DB::table('llm_daily_usage')
-                    ->where('usage_date', $today)
-                    ->lockForUpdate()
-                    ->first();
-
-                $updates = ['updated_at' => $timestamp];
-                if ($error->totalTokens > 0) {
-                    $updates['tokens_used'] = ((int) ($row->tokens_used ?? 0)) + $error->totalTokens;
-                    $updates['requests_used'] = ((int) ($row->requests_used ?? 0)) + 1;
-                }
-
-                if ($error->affectsCircuit) {
-                    $failures = ((int) ($row->consecutive_failures ?? 0)) + 1;
-                    $openUntil = $row->circuit_open_until;
-
-                    if ($failures >= $threshold) {
-                        $openUntil = $now->copy()->addMinutes($cooldownMinutes)->toDateTimeString();
-                        $circuitOpened = true;
-                    } elseif ($openUntil !== null) {
-                        $circuitOpened = Carbon::parse((string) $openUntil, $this->timezone())->gt($now);
-                    }
-
-                    $updates['consecutive_failures'] = $failures;
-                    $updates['circuit_open_until'] = $openUntil;
-                }
-
-                if ($error->affectsCircuit || $error->totalTokens > 0) {
-                    DB::table('llm_daily_usage')
-                        ->where('usage_date', $today)
-                        ->update($updates);
-                }
-
-                DB::table('llm_usage_logs')->insert([
-                    'usage_date' => $today,
-                    'source' => $this->normalizeSource($error->source),
-                    'provider' => mb_substr($error->provider, 0, 64),
-                    'prompt_tokens' => $error->promptTokens,
-                    'completion_tokens' => $error->completionTokens,
-                    'total_tokens' => $error->totalTokens,
-                    'status' => 'error',
-                    'error_code' => mb_substr($error->errorCode, 0, 64),
-                    'session_uuid' => $error->sessionUuid ? mb_substr($error->sessionUuid, 0, 64) : null,
-                    'created_at' => $timestamp,
-                ]);
-            });
+            return DB::transaction(fn (): bool => $this->persistErrorRecord($error, $now));
         } catch (\Throwable $e) {
             Log::warning('LlmQuotaService: Gagal mencatat error panggilan LLM.', [
                 'source' => $error->source,
                 'error_code' => $error->errorCode,
                 'error' => $e->getMessage(),
             ]);
-        }
 
-        return $circuitOpened;
+            return false;
+        }
     }
 
     /**
@@ -271,7 +190,148 @@ class LlmQuotaService
         $perRequestCap = max(0, (int) config('llm_quota.per_request_token_cap', 3000));
         $threshold = max(1, (int) config('llm_quota.circuit_failure_threshold', 3));
 
-        $default = [
+        if (! $this->tablesReady()) {
+            return $this->buildDefaultStatus($usageDate, $tokenLimit, $requestLimit, $perRequestCap, $threshold);
+        }
+
+        $row = DB::table('llm_daily_usage')
+            ->where('usage_date', $usageDate)
+            ->first();
+
+        $tokensUsed = (int) ($row->tokens_used ?? 0);
+        $requestsUsed = (int) ($row->requests_used ?? 0);
+        $openUntil = $row?->circuit_open_until ? (string) $row->circuit_open_until : null;
+
+        return [
+            'usage_date' => $usageDate,
+            'timezone' => $this->timezone(),
+            'tokens_used' => $tokensUsed,
+            'daily_token_limit' => $tokenLimit,
+            'tokens_remaining' => max(0, $tokenLimit - $tokensUsed),
+            'token_usage_percent' => $tokenLimit > 0
+                ? round(min(100, ($tokensUsed / $tokenLimit) * 100), 2)
+                : 0.0,
+            'requests_used' => $requestsUsed,
+            'daily_request_limit' => $requestLimit,
+            'requests_remaining' => max(0, $requestLimit - $requestsUsed),
+            'per_request_token_cap' => $perRequestCap,
+            'consecutive_failures' => (int) ($row->consecutive_failures ?? 0),
+            'circuit_failure_threshold' => $threshold,
+            'circuit_open' => $this->isCircuitOpen($openUntil, $now),
+            'circuit_open_until' => $openUntil,
+            'updated_at' => $row?->updated_at ? (string) $row->updated_at : null,
+            'logs_summary' => $this->summarizeDailyLogs($usageDate),
+        ];
+    }
+
+    public function today(): string
+    {
+        return $this->now()->toDateString();
+    }
+
+    private function resolveBlockReason(?object $row, Carbon $now, ?int $estimatedTokens): ?string
+    {
+        $openUntil = $row?->circuit_open_until ? (string) $row->circuit_open_until : null;
+        if ($this->isCircuitOpen($openUntil, $now)) {
+            return self::REASON_CIRCUIT_OPEN;
+        }
+
+        $tokensUsed = (int) ($row->tokens_used ?? 0);
+        $requestsUsed = (int) ($row->requests_used ?? 0);
+        $tokenLimit = max(0, (int) config('llm_quota.daily_token_limit', 200000));
+        $requestLimit = max(0, (int) config('llm_quota.daily_request_limit', 500));
+        $estimate = max(0, $estimatedTokens ?? (int) config('llm_quota.per_request_token_cap', 3000));
+
+        $tokenExceeded = $tokenLimit > 0 && ($tokensUsed + $estimate) > $tokenLimit;
+        $requestExceeded = $requestLimit > 0 && $requestsUsed >= $requestLimit;
+
+        return ($tokenExceeded || $requestExceeded) ? self::REASON_QUOTA_EXCEEDED : null;
+    }
+
+    private function persistErrorRecord(LlmErrorRecord $error, Carbon $now): bool
+    {
+        $today = $now->toDateString();
+        $timestamp = $now->toDateTimeString();
+        $this->ensureDailyRow($today, $timestamp);
+
+        $row = DB::table('llm_daily_usage')
+            ->where('usage_date', $today)
+            ->lockForUpdate()
+            ->first();
+
+        [$updates, $circuitOpened] = $this->buildErrorDailyUpdates($error, $row, $now, $timestamp);
+        if (count($updates) > 1) {
+            DB::table('llm_daily_usage')
+                ->where('usage_date', $today)
+                ->update($updates);
+        }
+
+        DB::table('llm_usage_logs')->insert([
+            'usage_date' => $today,
+            'source' => $this->normalizeSource($error->source),
+            'provider' => mb_substr($error->provider, 0, 64),
+            'prompt_tokens' => $error->promptTokens,
+            'completion_tokens' => $error->completionTokens,
+            'total_tokens' => $error->totalTokens,
+            'status' => 'error',
+            'error_code' => mb_substr($error->errorCode, 0, 64),
+            'session_uuid' => $error->sessionUuid ? mb_substr($error->sessionUuid, 0, 64) : null,
+            'created_at' => $timestamp,
+        ]);
+
+        return $circuitOpened;
+    }
+
+    /**
+     * @return array{0: array<string, mixed>, 1: bool}
+     */
+    private function buildErrorDailyUpdates(LlmErrorRecord $error, ?object $row, Carbon $now, string $timestamp): array
+    {
+        $updates = ['updated_at' => $timestamp];
+        if ($error->totalTokens > 0) {
+            $updates['tokens_used'] = ((int) ($row->tokens_used ?? 0)) + $error->totalTokens;
+            $updates['requests_used'] = ((int) ($row->requests_used ?? 0)) + 1;
+        }
+
+        if (! $error->affectsCircuit) {
+            return [$updates, false];
+        }
+
+        $threshold = max(1, (int) config('llm_quota.circuit_failure_threshold', 3));
+        $cooldownMinutes = max(1, (int) config('llm_quota.circuit_cooldown_minutes', 5));
+        $failures = ((int) ($row->consecutive_failures ?? 0)) + 1;
+        $openUntil = $row?->circuit_open_until ? (string) $row->circuit_open_until : null;
+
+        if ($failures >= $threshold) {
+            $openUntil = $now->copy()->addMinutes($cooldownMinutes)->toDateTimeString();
+            $circuitOpened = true;
+        } else {
+            $circuitOpened = $this->isCircuitOpen($openUntil, $now);
+        }
+
+        $updates['consecutive_failures'] = $failures;
+        $updates['circuit_open_until'] = $openUntil;
+
+        return [$updates, $circuitOpened];
+    }
+
+    private function isCircuitOpen(?string $openUntil, Carbon $now): bool
+    {
+        return $openUntil !== null
+            && Carbon::parse($openUntil, $this->timezone())->gt($now);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function buildDefaultStatus(
+        string $usageDate,
+        int $tokenLimit,
+        int $requestLimit,
+        int $perRequestCap,
+        int $threshold,
+    ): array {
+        return [
             'usage_date' => $usageDate,
             'timezone' => $this->timezone(),
             'tokens_used' => 0,
@@ -292,28 +352,16 @@ class LlmQuotaService
                 'quota_blocked_count' => 0,
                 'error_count' => 0,
                 'fallback_count' => 0,
-                'by_source' => [
-                    'consultation' => ['requests' => 0, 'tokens' => 0],
-                    'analysis' => ['requests' => 0, 'tokens' => 0],
-                ],
+                'by_source' => $this->emptySourceSummary(),
             ],
         ];
+    }
 
-        if (! $this->tablesReady()) {
-            return $default;
-        }
-
-        $row = DB::table('llm_daily_usage')
-            ->where('usage_date', $usageDate)
-            ->first();
-
-        $tokensUsed = (int) ($row->tokens_used ?? 0);
-        $requestsUsed = (int) ($row->requests_used ?? 0);
-        $consecutiveFailures = (int) ($row->consecutive_failures ?? 0);
-        $openUntil = $row?->circuit_open_until ? (string) $row->circuit_open_until : null;
-        $circuitOpen = $openUntil !== null
-            && Carbon::parse($openUntil, $this->timezone())->gt($now);
-
+    /**
+     * @return array<string, mixed>
+     */
+    private function summarizeDailyLogs(string $usageDate): array
+    {
         $statusCounts = DB::table('llm_usage_logs')
             ->select('status', DB::raw('COUNT(*) as total'))
             ->where('usage_date', $usageDate)
@@ -332,13 +380,9 @@ class LlmQuotaService
             ->groupBy('source')
             ->get();
 
-        $bySource = [
-            'consultation' => ['requests' => 0, 'tokens' => 0],
-            'analysis' => ['requests' => 0, 'tokens' => 0],
-        ];
+        $bySource = $this->emptySourceSummary();
         foreach ($sourceRows as $src) {
-            $key = (string) $src->source;
-            $bySource[$key] = [
+            $bySource[(string) $src->source] = [
                 'requests' => (int) $src->total_requests,
                 'tokens' => (int) $src->sum_tokens,
             ];
@@ -349,36 +393,23 @@ class LlmQuotaService
         $errorCount = (int) ($statusCounts['error'] ?? 0);
 
         return [
-            'usage_date' => $usageDate,
-            'timezone' => $this->timezone(),
-            'tokens_used' => $tokensUsed,
-            'daily_token_limit' => $tokenLimit,
-            'tokens_remaining' => max(0, $tokenLimit - $tokensUsed),
-            'token_usage_percent' => $tokenLimit > 0
-                ? round(min(100, ($tokensUsed / $tokenLimit) * 100), 2)
-                : 0.0,
-            'requests_used' => $requestsUsed,
-            'daily_request_limit' => $requestLimit,
-            'requests_remaining' => max(0, $requestLimit - $requestsUsed),
-            'per_request_token_cap' => $perRequestCap,
-            'consecutive_failures' => $consecutiveFailures,
-            'circuit_failure_threshold' => $threshold,
-            'circuit_open' => $circuitOpen,
-            'circuit_open_until' => $openUntil,
-            'updated_at' => $row?->updated_at ? (string) $row->updated_at : null,
-            'logs_summary' => [
-                'ok_count' => $okCount,
-                'quota_blocked_count' => $blockedCount,
-                'error_count' => $errorCount,
-                'fallback_count' => $blockedCount + $errorCount,
-                'by_source' => $bySource,
-            ],
+            'ok_count' => $okCount,
+            'quota_blocked_count' => $blockedCount,
+            'error_count' => $errorCount,
+            'fallback_count' => $blockedCount + $errorCount,
+            'by_source' => $bySource,
         ];
     }
 
-    public function today(): string
+    /**
+     * @return array<string, array{requests: int, tokens: int}>
+     */
+    private function emptySourceSummary(): array
     {
-        return $this->now()->toDateString();
+        return [
+            'consultation' => ['requests' => 0, 'tokens' => 0],
+            'analysis' => ['requests' => 0, 'tokens' => 0],
+        ];
     }
 
     private function now(): Carbon

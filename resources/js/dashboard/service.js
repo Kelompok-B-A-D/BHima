@@ -1,26 +1,52 @@
 import { fixtures } from './data';
 const key = 'bhima-dashboard-demo-v1';
+function readDemoStore(storage) {
+    let parsed;
+    try {
+        parsed = JSON.parse(storage.getItem(key) || 'null') || structuredClone(fixtures);
+    } catch {
+        throw new Error('Penyimpanan sesi demo tidak dapat dibaca. Aktifkan penyimpanan browser.');
+    }
+    const valid = Object.keys(fixtures).every((name) => Array.isArray(parsed[name]));
+    if (!valid) {
+        throw new Error('Data demo rusak. Hapus data sesi demo melalui pengaturan browser.');
+    }
+    return parsed;
+}
+
+function persistDemoRecord(data, collection, record, role) {
+    if (role !== 'admin' && collection !== 'complaints') {
+        throw new Error('Aksi di luar izin peran demo.');
+    }
+    if (!Object.hasOwn(data, collection) || collection === 'activities' || collection === 'searches') {
+        throw new Error('Koleksi tidak dapat diubah.');
+    }
+    const next = structuredClone(data);
+    const index = next[collection].findIndex((x) => x.id === record.id);
+    if (index < 0) next[collection].unshift(record);
+    else next[collection][index] = record;
+    next.activities.unshift({ date: new Date().toISOString(), text: `${role}: memperbarui ${collection} ${record.id}` });
+    return next;
+}
+
 export function createDemoService(storage = window.sessionStorage) {
-    let data;
-    try { data = JSON.parse(storage.getItem(key) || 'null') || structuredClone(fixtures); }
-    catch { throw new Error('Penyimpanan sesi demo tidak dapat dibaca. Aktifkan penyimpanan browser.'); }
-    for (const name of Object.keys(fixtures)) if (!Array.isArray(data[name])) throw new Error('Data demo rusak. Hapus data sesi demo melalui pengaturan browser.');
+    let data = readDemoStore(storage);
     return {
         read: () => structuredClone(data),
         save(collection, record, role) {
-            if (role !== 'admin' && collection !== 'complaints') throw new Error('Aksi di luar izin peran demo.');
-            if (!Object.hasOwn(data, collection) || collection === 'activities' || collection === 'searches') throw new Error('Koleksi tidak dapat diubah.');
-            const next = structuredClone(data);
-            const i = next[collection].findIndex(x => x.id === record.id);
-            if (i < 0) next[collection].unshift(record); else next[collection][i] = record;
-            next.activities.unshift({date: new Date().toISOString(), text: `${role}: memperbarui ${collection} ${record.id}`});
-            storage.setItem(key, JSON.stringify(next)); data = next;
+            const next = persistDemoRecord(data, collection, record, role);
+            storage.setItem(key, JSON.stringify(next));
+            data = next;
         },
         remove(collection, id, role) {
-            if (role !== 'admin' || !['contents', 'documents', 'budgets'].includes(collection)) throw new Error('Tidak diizinkan.');
-            const next = structuredClone(data); next[collection] = next[collection].filter(x => x.id !== id);
-            next.activities.unshift({date: new Date().toISOString(), text: `${role}: menghapus ${collection} ${id}`});
-            storage.setItem(key, JSON.stringify(next)); data = next;
+            if (role !== 'admin' || !['contents', 'documents', 'budgets'].includes(collection)) {
+                throw new Error('Tidak diizinkan.');
+            }
+            const next = structuredClone(data);
+            next[collection] = next[collection].filter((x) => x.id !== id);
+            next.activities.unshift({ date: new Date().toISOString(), text: `${role}: menghapus ${collection} ${id}` });
+            storage.setItem(key, JSON.stringify(next));
+            data = next;
         },
     };
 }

@@ -62,6 +62,7 @@ class ComplaintService
         $prefill = $this->prescreeningFor($input['session_uuid'] ?? null);
 
         return DB::transaction(function () use ($input, $files, $prefill) {
+            // Samakan dengan kunci yang dipakai dashboard supaya dua pengaduan tidak mendapat nomor sama
             DB::table('users')->orderBy('id')->lockForUpdate()->get(['id']);
 
             $ticket = $this->newTicket();
