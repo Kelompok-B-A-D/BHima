@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\AnnouncementStorageException;
 use App\Models\Announcement;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
@@ -10,7 +11,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use RuntimeException;
 use Throwable;
 
 class AnnouncementService
@@ -88,42 +88,12 @@ class AnnouncementService
                     ]);
                 }
 
-                $publishedAt = $this->resolvePublishedAt($targetStatus, $data['published_at'] ?? null, $locked->published_at);
-                $expiresAt = array_key_exists('expires_at', $data)
-                    ? ($data['expires_at'] !== null ? Carbon::parse((string) $data['expires_at']) : null)
-                    : $locked->expires_at;
-                $referenceNumber = array_key_exists('reference_number', $data)
-                    ? $data['reference_number']
-                    : $locked->reference_number;
-                $referenceUrl = array_key_exists('reference_url', $data)
-                    ? $data['reference_url']
-                    : $locked->reference_url;
-
-                $attributes = [
-                    'title' => (string) $data['title'],
-                    'reference_number' => $referenceNumber,
-                    'category' => (string) $data['category'],
-                    'summary' => (string) $data['summary'],
-                    'content' => (string) $data['content'],
-                    'issuer' => (string) $data['issuer'],
-                    'status' => $targetStatus,
-                    'is_pinned' => (bool) ($data['is_pinned'] ?? false),
-                    'published_at' => $publishedAt,
-                    'expires_at' => $expiresAt,
-                    'reference_url' => $referenceUrl,
-                    'updated_by' => $actor->id,
-                    'published_by' => $this->resolvePublisher($targetStatus, $previousStatus, $actor, $locked->published_by),
-                ];
-
-                if ($newPath !== null && $attachment !== null) {
-                    $oldPathToCleanup = $locked->attachment_path;
-                    $attributes['attachment_path'] = $newPath;
-                    $attributes['attachment_name'] = $this->sanitizeAttachmentName($attachment);
-                } elseif ($removeAttachment) {
-                    $oldPathToCleanup = $locked->attachment_path;
-                    $attributes['attachment_path'] = null;
-                    $attributes['attachment_name'] = null;
-                }
+                $attributes = $this->buildUpdatedAttributes($locked, $data, $actor);
+                $oldPathToCleanup = $this->applyAttachmentUpdate($locked, $attributes, [
+                    'newPath' => $newPath,
+                    'attachment' => $attachment,
+                    'removeAttachment' => $removeAttachment,
+                ]);
 
                 $locked->fill($attributes);
                 $locked->save();
@@ -249,10 +219,71 @@ class AnnouncementService
 
         $path = $attachment->store(self::STORAGE_DIR, self::STORAGE_DISK);
         if (! $path) {
-            throw new RuntimeException('Unggah lampiran PDF gagal.');
+            throw new AnnouncementStorageException('Unggah lampiran PDF gagal.');
         }
 
         return $path;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function buildUpdatedAttributes(Announcement $locked, array $data, User $actor): array
+    {
+        $previousStatus = $locked->status;
+        $targetStatus = (string) $data['status'];
+
+        return [
+            'title' => (string) $data['title'],
+            'reference_number' => array_key_exists('reference_number', $data) ? $data['reference_number'] : $locked->reference_number,
+            'category' => (string) $data['category'],
+            'summary' => (string) $data['summary'],
+            'content' => (string) $data['content'],
+            'issuer' => (string) $data['issuer'],
+            'status' => $targetStatus,
+            'is_pinned' => (bool) ($data['is_pinned'] ?? false),
+            'published_at' => $this->resolvePublishedAt($targetStatus, $data['published_at'] ?? null, $locked->published_at),
+            'expires_at' => $this->resolveUpdatedExpiresAt($data, $locked->expires_at),
+            'reference_url' => array_key_exists('reference_url', $data) ? $data['reference_url'] : $locked->reference_url,
+            'updated_by' => $actor->id,
+            'published_by' => $this->resolvePublisher($targetStatus, $previousStatus, $actor, $locked->published_by),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveUpdatedExpiresAt(array $data, ?Carbon $existing): ?Carbon
+    {
+        if (! array_key_exists('expires_at', $data)) {
+            return $existing;
+        }
+
+        return $data['expires_at'] !== null ? Carbon::parse((string) $data['expires_at']) : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     * @param  array{newPath: ?string, attachment: ?UploadedFile, removeAttachment: bool}  $upload
+     */
+    private function applyAttachmentUpdate(Announcement $locked, array &$attributes, array $upload): ?string
+    {
+        if ($upload['newPath'] !== null && $upload['attachment'] !== null) {
+            $attributes['attachment_path'] = $upload['newPath'];
+            $attributes['attachment_name'] = $this->sanitizeAttachmentName($upload['attachment']);
+
+            return $locked->attachment_path;
+        }
+
+        if ($upload['removeAttachment']) {
+            $attributes['attachment_path'] = null;
+            $attributes['attachment_name'] = null;
+
+            return $locked->attachment_path;
+        }
+
+        return null;
     }
 
     private function sanitizeAttachmentName(UploadedFile $attachment): string

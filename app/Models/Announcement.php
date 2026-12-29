@@ -250,20 +250,10 @@ class Announcement extends Model
     public function isPubliclyVisible(?Carbon $at = null): bool
     {
         $now = $at ?? now();
+        $isVisibleStatus = in_array($this->status, [self::STATUS_PUBLISHED, self::STATUS_SCHEDULED], true);
+        $isPublished = $this->published_at !== null && ! $this->published_at->greaterThan($now);
 
-        if ($this->trashed()) {
-            return false;
-        }
-
-        if (! in_array($this->status, [self::STATUS_PUBLISHED, self::STATUS_SCHEDULED], true)) {
-            return false;
-        }
-
-        if ($this->published_at === null || $this->published_at->greaterThan($now)) {
-            return false;
-        }
-
-        return ! $this->isExpired($now);
+        return ! $this->trashed() && $isVisibleStatus && $isPublished && ! $this->isExpired($now);
     }
 
     public function statusLabel(): string

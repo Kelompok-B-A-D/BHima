@@ -93,47 +93,66 @@ class AnnouncementRequest extends FormRequest
     public function after(): array
     {
         return [
-            function (Validator $validator): void {
-                if ($validator->errors()->isNotEmpty()) {
-                    return;
-                }
-
-                /** @var Announcement|null $existing */
-                $existing = $this->route('announcement');
-                $targetStatus = (string) $this->input('status');
-
-                if ($existing instanceof Announcement && ! $existing->canTransitionTo($targetStatus)) {
-                    $validator->errors()->add('status', 'Perubahan status dari '.$existing->statusLabel().' ke '.(Announcement::STATUS_LABELS[$targetStatus] ?? $targetStatus).' tidak diizinkan.');
-
-                    return;
-                }
-
-                $publishedInput = $this->input('published_at');
-                $expiresInput = $this->input('expires_at');
-                $publishedAt = $publishedInput !== null ? Carbon::parse((string) $publishedInput) : null;
-
-                if ($targetStatus === Announcement::STATUS_SCHEDULED && $publishedAt !== null) {
-                    $sameExistingSchedule = $existing instanceof Announcement
-                        && $existing->status === Announcement::STATUS_SCHEDULED
-                        && $existing->published_at !== null
-                        && $existing->published_at->equalTo($publishedAt);
-
-                    if (! $sameExistingSchedule && $publishedAt->lessThanOrEqualTo(now())) {
-                        $validator->errors()->add('published_at', 'Waktu publikasi untuk status Dijadwalkan harus di masa mendatang.');
-                    }
-                }
-
-                if ($expiresInput !== null) {
-                    $expiresAt = Carbon::parse((string) $expiresInput);
-                    $effectivePublishedAt = $publishedAt
-                        ?? ($targetStatus === Announcement::STATUS_PUBLISHED ? now() : null);
-
-                    if ($effectivePublishedAt !== null && $expiresAt->lessThanOrEqualTo($effectivePublishedAt)) {
-                        $validator->errors()->add('expires_at', 'Waktu berakhir tayang harus lebih besar dari waktu publikasi.');
-                    }
-                }
-            },
+            fn (Validator $validator) => $this->validateScheduleAndTransition($validator),
         ];
+    }
+
+    private function validateScheduleAndTransition(Validator $validator): void
+    {
+        if ($validator->errors()->isNotEmpty()) {
+            return;
+        }
+
+        /** @var Announcement|null $existing */
+        $existing = $this->route('announcement');
+        $targetStatus = (string) $this->input('status');
+
+        if ($existing instanceof Announcement && ! $existing->canTransitionTo($targetStatus)) {
+            $validator->errors()->add('status', 'Perubahan status dari '.$existing->statusLabel().' ke '.(Announcement::STATUS_LABELS[$targetStatus] ?? $targetStatus).' tidak diizinkan.');
+
+            return;
+        }
+
+        $publishedInput = $this->input('published_at');
+        $publishedAt = $publishedInput !== null ? Carbon::parse((string) $publishedInput) : null;
+
+        $this->validateScheduledPublishTime($validator, $existing, $targetStatus, $publishedAt);
+        $this->validateExpirationWindow($validator, $targetStatus, $publishedAt);
+    }
+
+    private function validateScheduledPublishTime(
+        Validator $validator,
+        ?Announcement $existing,
+        string $targetStatus,
+        ?Carbon $publishedAt
+    ): void {
+        if ($targetStatus !== Announcement::STATUS_SCHEDULED || $publishedAt === null) {
+            return;
+        }
+
+        $sameExistingSchedule = $existing instanceof Announcement
+            && $existing->status === Announcement::STATUS_SCHEDULED
+            && $existing->published_at !== null
+            && $existing->published_at->equalTo($publishedAt);
+
+        if (! $sameExistingSchedule && $publishedAt->lessThanOrEqualTo(now())) {
+            $validator->errors()->add('published_at', 'Waktu publikasi untuk status Dijadwalkan harus di masa mendatang.');
+        }
+    }
+
+    private function validateExpirationWindow(Validator $validator, string $targetStatus, ?Carbon $publishedAt): void
+    {
+        $expiresInput = $this->input('expires_at');
+        if ($expiresInput === null) {
+            return;
+        }
+
+        $expiresAt = Carbon::parse((string) $expiresInput);
+        $effectivePublishedAt = $publishedAt ?? ($targetStatus === Announcement::STATUS_PUBLISHED ? now() : null);
+
+        if ($effectivePublishedAt !== null && $expiresAt->lessThanOrEqualTo($effectivePublishedAt)) {
+            $validator->errors()->add('expires_at', 'Waktu berakhir tayang harus lebih besar dari waktu publikasi.');
+        }
     }
 
     /**

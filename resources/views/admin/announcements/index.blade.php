@@ -70,7 +70,7 @@
     <a href="{{ route('admin.announcements.index', $showTrashed ? ['trashed' => '1'] : []) }}">Reset filter</a>
 </form>
 
-<div class="ann-result-bar" role="status">
+<output class="ann-result-bar">
     <span><strong>{{ $announcements->total() }}</strong> pengumuman ditemukan.</span>
     @if(! empty($filters['q']))
         <span class="badge info">Pencarian: {{ $filters['q'] }}</span>
@@ -81,7 +81,7 @@
     @if(! empty($filters['status']))
         <span class="badge info">Status: {{ $statuses[$filters['status']] ?? $filters['status'] }}</span>
     @endif
-</div>
+</output>
 
 <section class="panel table-panel">
     @if($announcements->count() > 0)
@@ -220,7 +220,7 @@
             <label for="status-target">Status tujuan *
                 <select id="status-target" name="status" required></select>
             </label>
-            <p id="status-consequence" class="ann-dialog-warning" role="status"></p>
+            <output id="status-consequence" class="ann-dialog-warning" style="display:block"></output>
             <div id="status-reference-wrap">
                 <label for="status-reference">Nomor surat / referensi <span id="status-reference-req">*</span>
                     <input id="status-reference" name="reference_number" type="text" maxlength="100" placeholder="Contoh: 001/BHIMA/XII/2026">

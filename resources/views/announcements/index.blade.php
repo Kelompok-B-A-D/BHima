@@ -157,7 +157,7 @@
                 </div>
             </form>
 
-            <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#374151]" role="status">
+            <output class="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-[#374151]">
                 <span><strong class="text-[#0F766E]">{{ $announcements->total() }}</strong> pengumuman aktif ditemukan.</span>
                 @if(! empty($filters['q']))
                     <span class="px-2.5 py-1 rounded-full bg-[#E6F5F2] text-[#0F766E] border border-[#CCECE6] text-xs font-bold">
@@ -169,7 +169,7 @@
                         Kategori: {{ $filters['category'] }}
                     </span>
                 @endif
-            </div>
+            </output>
 
             @if($announcements->count() > 0)
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
