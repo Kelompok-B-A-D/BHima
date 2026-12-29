@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -10,44 +9,25 @@ use Illuminate\Validation\ValidationException;
 
 class ComplaintService
 {
-    private const TRACK_STATUS_LABELS = [
-        'Baru' => 'Diterima',
-        'Menunggu Verifikasi' => 'Diperiksa',
-        'Menunggu Disposisi' => 'Diperiksa',
-        'Menunggu Kelengkapan' => 'Perlu Dilengkapi',
-        'Dalam Proses' => 'Diproses',
-        'Selesai' => 'Selesai',
-        'Ditolak' => 'Ditolak',
-    ];
+    public function __construct(private readonly ComplaintRecordRepository $records)
+    {
+    }
 
     // Ambil hasil pre-screening terakhir dari sesi konsultasi chatbot.
-
     public function prescreeningFor(?string $uuid, ?int $messageId = null): ?array
     {
-        if (! $uuid || ! preg_match('/^[A-Za-z0-9_-]{12,64}$/', $uuid)) {
-            return null;
-        }
-
-        $session = DB::table('consultation_sessions')->where('session_uuid', $uuid)->first();
-        $assistant = null;
-        $user = null;
-
-        if ($session) {
-            $base = DB::table('consultation_messages')->where('consultation_session_id', $session->id);
-            $assistant = $messageId
-                ? (clone $base)->where('id', $messageId)->where('sender', 'assistant')->first()
-                : null;
-            if (! $assistant) {
-                $assistant = (clone $base)->where('sender', 'assistant')->latest('id')->first();
-            }
-            $user = (clone $base)->where('sender', 'user')->latest('id')->first();
-        }
+        $session = $this->findConsultationSession($uuid);
+        $assistant = $session ? $this->findAssistantMessage((int) $session->id, $messageId) : null;
 
         if (! $session || ! $assistant) {
             return null;
         }
 
-        $citations = json_decode($assistant->citations ?? '[]', true) ?: [];
+        $user = DB::table('consultation_messages')
+            ->where('consultation_session_id', $session->id)
+            ->where('sender', 'user')
+            ->latest('id')
+            ->first();
 
         return [
             'session_id' => (int) $session->id,
@@ -55,22 +35,12 @@ class ComplaintService
             'message_id' => (int) $assistant->id,
             'chronology' => $user?->content,
             'answer' => $assistant->content,
-            'citations' => $citations,
-            'legal_analysis' => $this->decodeLegalAnalysis($assistant->legal_analysis ?? null),
+            'citations' => $this->records->decode($assistant->citations ?? null),
+            'legal_analysis' => $this->records->decode($assistant->legal_analysis ?? null) ?: null,
         ];
     }
 
-    private function decodeLegalAnalysis(mixed $raw): ?array
-    {
-        if (! $raw) {
-            return null;
-        }
-
-        return json_decode((string) $raw, true) ?: null;
-    }
-
     // Nomor tiket berurutan: BHM-tahun-nomor (contoh BHM-2026-0001).
-
     public function newTicket(): string
     {
         $year = now('Asia/Jakarta')->year;
@@ -87,7 +57,6 @@ class ComplaintService
     }
 
     // Simpan pengaduan warga ke dashboard_records (collection 'complaints').
-
     public function create(array $input, array $files = []): string
     {
         $prefill = $this->prescreeningFor($input['session_uuid'] ?? null);
@@ -97,31 +66,13 @@ class ComplaintService
             DB::table('users')->orderBy('id')->lockForUpdate()->get(['id']);
 
             $ticket = $this->newTicket();
-            $now = now();
-            $attachments = $this->storeUploadedFiles($ticket, $files);
-            $payload = $this->buildCreatedComplaintPayload($ticket, $input, [
-                'anon' => (bool) ($input['is_anonim'] ?? false),
-                'prefill' => $prefill,
+            $attachments = $this->storeAttachments($ticket, $files);
+            $payload = $this->buildComplaintPayload($ticket, $input, [
                 'attachments' => $attachments,
-                'now' => $now,
+                'prefill' => $prefill,
             ]);
 
-            $insertData = [
-                'collection' => 'complaints',
-                'record_key' => $ticket,
-                'payload' => json_encode($payload, JSON_UNESCAPED_UNICODE),
-                'assigned_to' => null,
-                'file_path' => null,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ];
-
-            if (Schema::hasColumn('dashboard_records', 'consultation_session_id')) {
-                $insertData['consultation_session_id'] = $prefill['session_id'] ?? null;
-                $insertData['consultation_message_id'] = $prefill['message_id'] ?? null;
-            }
-
-            DB::table('dashboard_records')->insert($insertData);
+            $this->insertComplaintRecord($ticket, $payload, $prefill);
 
             return $ticket;
         });
@@ -132,45 +83,45 @@ class ComplaintService
         DB::transaction(function () use ($ticket, $note, $files) {
             DB::table('users')->orderBy('id')->lockForUpdate()->get(['id']);
 
-            $record = DB::table('dashboard_records')
-                ->where('collection', 'complaints')
-                ->where('record_key', $ticket)
-                ->lockForUpdate()
-                ->first();
-
+            $record = $this->records->findForUpdate($ticket);
             abort_unless($record, 404);
 
-            $payload = json_decode($record->payload, true) ?: [];
-            $existingAttachments = $this->assertCompletenessEligible($payload, count($files));
-            $now = now();
-            $uploaded = $this->storeUploadedFiles($ticket, $files);
+            $payload = $this->records->decode($record->payload);
+            $this->validateCompletenessSubmission($payload, count($files));
 
-            $updatedPayload = $this->appendCompletenessSubmission($payload, [
-                'note' => $note,
-                'existingAttachments' => $existingAttachments,
-                'uploaded' => $uploaded,
-                'now' => $now,
-            ]);
+            $uploaded = $this->storeAttachments($ticket, $files);
+            $updatedPayload = $this->appendCompletenessData($payload, $uploaded, $note);
 
-            DB::table('dashboard_records')
-                ->where('collection', 'complaints')
-                ->where('record_key', $ticket)
-                ->update([
-                    'payload' => json_encode($updatedPayload, JSON_UNESCAPED_UNICODE),
-                    'updated_at' => $now,
-                ]);
+            $this->records->updatePayload($ticket, $updatedPayload);
         });
     }
 
-    /**
-     * @param  array<int, mixed>  $files
-     * @return list<array<string, mixed>>
-     */
-    private function storeUploadedFiles(string $ticket, array $files): array
+    private function findConsultationSession(?string $uuid): ?object
     {
-        $uploaded = [];
+        if (! $uuid || ! preg_match('/^[A-Za-z0-9_-]{12,64}$/', $uuid)) {
+            return null;
+        }
+
+        return DB::table('consultation_sessions')->where('session_uuid', $uuid)->first();
+    }
+
+    private function findAssistantMessage(int $sessionId, ?int $messageId): ?object
+    {
+        $base = DB::table('consultation_messages')
+            ->where('consultation_session_id', $sessionId)
+            ->where('sender', 'assistant');
+
+        $specific = $messageId ? (clone $base)->where('id', $messageId)->first() : null;
+
+        return $specific ?? $base->latest('id')->first();
+    }
+
+    private function storeAttachments(string $ticket, array $files): array
+    {
+        $attachments = [];
+
         foreach ($files as $file) {
-            $uploaded[] = [
+            $attachments[] = [
                 'name' => $file->getClientOriginalName(),
                 'path' => $file->store('complaints/'.$ticket, 'local'),
                 'mime' => $file->getMimeType(),
@@ -178,60 +129,56 @@ class ComplaintService
             ];
         }
 
-        return $uploaded;
+        return $attachments;
     }
 
-    /**
-     * @param  array<string, mixed>|null  $prefill
-     * @return list<string>
-     */
-    private function extractPrefillReferences(?array $prefill): array
+    private function formatReferences(?array $prefill): array
     {
         return collect($prefill['citations'] ?? [])
-            ->map(fn ($c) => trim(data_get($c, 'document_name', 'Rujukan').' ('.data_get($c, 'document_number', '-').') '.data_get($c, 'article_label', '')))
+            ->map(fn ($c) => trim(
+                data_get($c, 'document_name', 'Rujukan')
+                .' ('.data_get($c, 'document_number', '-').') '
+                .data_get($c, 'article_label', '')
+            ))
             ->filter()
             ->values()
             ->all();
     }
 
-    /**
-     * @param  array<string, mixed>|null  $prefill
-     */
-    private function resolveAiSummary(?array $prefill): ?string
+    private function buildAiSummary(?array $prefill): ?string
     {
-        $analysis = $prefill['legal_analysis'] ?? null;
-        if (empty($analysis['pasal_relevan']) || ! is_array($analysis['pasal_relevan'])) {
-            return $prefill['answer'] ?? null;
+        $fallbackSummary = $prefill['answer'] ?? null;
+        $relevantArticles = $prefill['legal_analysis']['pasal_relevan'] ?? null;
+
+        if (empty($relevantArticles) || ! is_array($relevantArticles)) {
+            return $fallbackSummary;
         }
 
         $lines = [];
-        foreach ($analysis['pasal_relevan'] as $p) {
-            $lines[] = '- '.($p['pasal'] ?? '').' ('.($p['dokumen'] ?? '').'): '.($p['penjelasan_awam'] ?? '');
-        }
-        foreach ($analysis['ancaman_sanksi'] ?? [] as $s) {
-            $lines[] = '- Estimasi Sanksi '.($s['pasal'] ?? '').' ['.strtoupper((string) ($s['jenis'] ?? 'lainnya')).']: '.($s['bunyi_sanksi_ringkas'] ?? '');
+        foreach ($relevantArticles as $article) {
+            $lines[] = '- '.($article['pasal'] ?? '').' ('.($article['dokumen'] ?? '').'): '.($article['penjelasan_awam'] ?? '');
         }
 
-        return $lines !== [] ? implode("\n", $lines) : ($prefill['answer'] ?? null);
+        foreach ($prefill['legal_analysis']['ancaman_sanksi'] ?? [] as $sanction) {
+            $type = strtoupper((string) ($sanction['jenis'] ?? 'lainnya'));
+            $lines[] = '- Estimasi Sanksi '.($sanction['pasal'] ?? '')." [{$type}]: ".($sanction['bunyi_sanksi_ringkas'] ?? '');
+        }
+
+        return empty($lines) ? $fallbackSummary : implode("\n", $lines);
     }
 
-    /**
-     * @param  array<string, mixed>  $input
-     * @param  array{anon: bool, prefill: ?array<string, mixed>, attachments: list<array<string, mixed>>, now: Carbon}  $context
-     * @return array<string, mixed>
-     */
-    private function buildCreatedComplaintPayload(string $ticket, array $input, array $context): array
+    private function buildComplaintPayload(string $ticket, array $input, array $context): array
     {
-        $anon = $context['anon'];
-        $prefill = $context['prefill'];
-        $now = $context['now'];
+        $now = now();
+        $isAnonymous = (bool) ($input['is_anonim'] ?? false);
+        $prefill = $context['prefill'] ?? null;
 
         return [
             'id' => $ticket,
             'date' => $now->toDateString(),
             'category' => $input['kategori'],
-            'reporter' => $anon ? 'Anonim' : $input['nama_pelapor'],
-            'contact' => $anon ? null : ($input['kontak'] ?? null),
+            'reporter' => $isAnonymous ? 'Anonim' : $input['nama_pelapor'],
+            'contact' => $isAnonymous ? null : ($input['kontak'] ?? null),
             'summary' => Str::limit($input['uraian'], 140),
             'status' => 'Baru',
             'priority' => 'Sedang',
@@ -241,9 +188,9 @@ class ComplaintService
             'incidentDate' => $input['tanggal_kejadian'],
             'chronology' => $input['uraian'],
             'agency' => null,
-            'ai' => $this->resolveAiSummary($prefill),
-            'references' => $this->extractPrefillReferences($prefill),
-            'attachments' => $context['attachments'],
+            'ai' => $this->buildAiSummary($prefill),
+            'references' => $this->formatReferences($prefill),
+            'attachments' => $context['attachments'] ?? [],
             'notes' => [],
             'history' => [['date' => $now->toIso8601String(), 'text' => 'received · Baru']],
             'consultation_session_uuid' => $prefill['session_uuid'] ?? null,
@@ -251,11 +198,28 @@ class ComplaintService
         ];
     }
 
-    /**
-     * @param  array<string, mixed>  $payload
-     * @return list<array<string, mixed>>
-     */
-    private function assertCompletenessEligible(array $payload, int $newFilesCount): array
+    private function insertComplaintRecord(string $ticket, array $payload, ?array $prefill): void
+    {
+        $now = now();
+        $insertData = [
+            'collection' => 'complaints',
+            'record_key' => $ticket,
+            'payload' => json_encode($payload, JSON_UNESCAPED_UNICODE),
+            'assigned_to' => null,
+            'file_path' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ];
+
+        if (Schema::hasColumn('dashboard_records', 'consultation_session_id')) {
+            $insertData['consultation_session_id'] = $prefill['session_id'] ?? null;
+            $insertData['consultation_message_id'] = $prefill['message_id'] ?? null;
+        }
+
+        DB::table('dashboard_records')->insert($insertData);
+    }
+
+    private function validateCompletenessSubmission(array $payload, int $newFilesCount): void
     {
         if (($payload['status'] ?? null) !== 'Menunggu Kelengkapan') {
             throw ValidationException::withMessages([
@@ -263,194 +227,39 @@ class ComplaintService
             ]);
         }
 
-        $existingAttachments = is_array($payload['attachments'] ?? null) ? $payload['attachments'] : [];
-        if (count($existingAttachments) + $newFilesCount > 10) {
+        $existing = is_array($payload['attachments'] ?? null) ? $payload['attachments'] : [];
+        if (count($existing) + $newFilesCount > 10) {
             throw ValidationException::withMessages([
                 'lampiran' => 'Jumlah total lampiran per tiket maksimal 10 berkas.',
             ]);
         }
-
-        return $existingAttachments;
     }
 
-    /**
-     * @param  array<string, mixed>  $payload
-     * @param  array{note: string, existingAttachments: list<array<string, mixed>>, uploaded: list<array<string, mixed>>, now: Carbon}  $context
-     * @return array<string, mixed>
-     */
-    private function appendCompletenessSubmission(array $payload, array $context): array
+    private function appendCompletenessData(array $payload, array $uploaded, string $note): array
     {
-        $now = $context['now'];
-        $uploaded = $context['uploaded'];
-
-        $payload['attachments'] = array_values([...$context['existingAttachments'], ...$uploaded]);
-
+        $nowIso = now()->toIso8601String();
+        $existing = is_array($payload['attachments'] ?? null) ? $payload['attachments'] : [];
         $submissions = is_array($payload['completeness_submissions'] ?? null) ? $payload['completeness_submissions'] : [];
+        $request = is_array($payload['completeness_request'] ?? null) ? $payload['completeness_request'] : [];
+        $history = is_array($payload['history'] ?? null) ? $payload['history'] : [];
+
         $submissions[] = [
-            'date' => $now->toIso8601String(),
-            'note' => $context['note'],
+            'date' => $nowIso,
+            'note' => $note,
             'attachments' => $uploaded,
         ];
-        $payload['completeness_submissions'] = $submissions;
-
-        $completenessRequest = is_array($payload['completeness_request'] ?? null) ? $payload['completeness_request'] : [];
-        $completenessRequest['fulfilled_at'] = $now->toIso8601String();
-        $payload['completeness_request'] = $completenessRequest;
-
-        $payload['status'] = 'Menunggu Verifikasi';
-        $payload['history'] = is_array($payload['history'] ?? null) ? $payload['history'] : [];
-        $payload['history'][] = [
-            'date' => $now->toIso8601String(),
+        $request['fulfilled_at'] = $nowIso;
+        $history[] = [
+            'date' => $nowIso,
             'text' => 'kelengkapan diterima · Menunggu Verifikasi',
         ];
 
+        $payload['attachments'] = array_values([...$existing, ...$uploaded]);
+        $payload['completeness_submissions'] = $submissions;
+        $payload['completeness_request'] = $request;
+        $payload['status'] = 'Menunggu Verifikasi';
+        $payload['history'] = $history;
+
         return $payload;
-    }
-
-    // Cari pengaduan berdasarkan nomor tiket
-
-    public function trackByTicket(string $ticket): ?array
-    {
-        $record = DB::table('dashboard_records')
-            ->where('collection', 'complaints')
-            ->where('record_key', $ticket)
-            ->first();
-
-        if (! $record) {
-            return null;
-        }
-
-        $p = json_decode($record->payload, true) ?: [];
-
-        return [
-            'ticket' => $ticket,
-            'status' => $this->translateTrackStatus((string) ($p['status'] ?? 'Baru')),
-            'category' => $p['category'] ?? null,
-            'date' => $this->formatTrackDate($p['date'] ?? null),
-            'agency' => $p['agency'] ?? null,
-            'evaluation' => $p['evaluation'] ?? null,
-            'history' => $this->formatTrackHistory($p['history'] ?? []),
-            'rejection_reason' => $p['rejection_reason'] ?? null,
-            'requested_documents' => array_values(array_filter(
-                is_array($p['completeness_request']['documents'] ?? null) ? $p['completeness_request']['documents'] : [],
-                fn ($item) => is_string($item) && trim($item) !== ''
-            )),
-            'request_note' => $p['completeness_request']['note'] ?? null,
-            'dispositions' => $this->formatTrackDispositions($p['dispositions'] ?? []),
-            'follow_up' => $this->formatTrackFollowUp($p['follow_up'] ?? null),
-        ];
-    }
-
-    private function translateTrackStatus(string $status): string
-    {
-        return self::TRACK_STATUS_LABELS[$status] ?? $status;
-    }
-
-    private function formatTrackDate(mixed $date, bool $withTime = false): ?string
-    {
-        if (! $date) {
-            return null;
-        }
-
-        $parsed = Carbon::parse((string) $date)->locale('id');
-
-        if (! $withTime) {
-            return $parsed->translatedFormat('d M Y');
-        }
-
-        return $parsed->setTimezone('Asia/Jakarta')->translatedFormat('d M Y, H:i').' WIB';
-    }
-
-    /**
-     * @return list<array{date: ?string, status: string}>
-     */
-    private function formatTrackHistory(mixed $history): array
-    {
-        return collect(is_iterable($history) ? $history : [])->map(function ($item) {
-            $row = is_array($item) ? $item : [];
-            $text = (string) ($row['text'] ?? '');
-
-            return [
-                'date' => $this->formatTrackDate($row['date'] ?? null, true),
-                'status' => $this->translateTrackStatus(trim(Str::afterLast($text, '·'))),
-            ];
-        })->values()->all();
-    }
-
-    /**
-     * @return list<array{agency: mixed, date: ?string}>
-     */
-    private function formatTrackDispositions(mixed $dispositions): array
-    {
-        return collect(is_iterable($dispositions) ? $dispositions : [])->map(function ($item) {
-            $item = is_array($item) ? $item : [];
-
-            return [
-                'agency' => $item['agency'] ?? null,
-                'date' => $this->formatTrackDate($item['date'] ?? null, true),
-            ];
-        })->filter(fn ($item) => ! empty($item['agency']))->values()->all();
-    }
-
-    /**
-     * @return array{summary: mixed, updated_at: ?string}|null
-     */
-    private function formatTrackFollowUp(mixed $followUp): ?array
-    {
-        if (! is_array($followUp) || empty($followUp['summary'])) {
-            return null;
-        }
-
-        return [
-            'summary' => $followUp['summary'],
-            'updated_at' => $this->formatTrackDate($followUp['updated_at'] ?? null, true),
-        ];
-    }
-
-    public function evaluate(string $ticket, int $rating, ?string $comment): string
-    {
-        return DB::transaction(function () use ($ticket, $rating, $comment) {
-            $record = DB::table('dashboard_records')
-                ->where('collection', 'complaints')
-                ->where('record_key', $ticket)
-                ->lockForUpdate()
-                ->first();
-
-            $decoded = json_decode((string) $record?->payload, true);
-            $payload = is_array($decoded) ? $decoded : [];
-            $rejection = $this->resolveEvaluationRejection($record, $payload);
-            if ($rejection !== null) {
-                return $rejection;
-            }
-
-            $clean = trim(strip_tags((string) $comment));
-            $payload['evaluation'] = [
-                'rating' => $rating,
-                'comment' => $clean !== '' ? Str::limit($clean, 1000, '') : null,
-                'date' => now()->toIso8601String(),
-            ];
-
-            DB::table('dashboard_records')
-                ->where('collection', 'complaints')
-                ->where('record_key', $ticket)
-                ->update(['payload' => json_encode($payload, JSON_UNESCAPED_UNICODE), 'updated_at' => now()]);
-
-            return 'ok';
-        });
-    }
-
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    private function resolveEvaluationRejection(?object $record, array $payload): ?string
-    {
-        if (! $record) {
-            return 'not_found';
-        }
-        if (($payload['status'] ?? '') !== 'Selesai') {
-            return 'not_done';
-        }
-
-        return ! empty($payload['evaluation']) ? 'already' : null;
     }
 }

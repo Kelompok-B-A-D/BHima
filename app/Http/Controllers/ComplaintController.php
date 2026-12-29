@@ -6,6 +6,8 @@ use App\Services\ComplaintService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use App\Services\ComplaintEvaluationService;
+use App\Services\ComplaintTrackingService;
 
 class ComplaintController extends Controller
 {
@@ -22,7 +24,12 @@ class ComplaintController extends Controller
         'Maladministrasi Lainnya',
     ];
 
-    public function __construct(private readonly ComplaintService $complaints) {}
+    public function __construct(
+        private readonly ComplaintService $complaints,
+        private readonly ComplaintTrackingService $tracking,
+        private readonly ComplaintEvaluationService $evaluation,
+    ) {
+    }
 
     public function create(Request $request)
     {
@@ -105,7 +112,7 @@ class ComplaintController extends Controller
             return view('complaint.track', [
                 'autoSearched' => true,
                 'autoTicket' => $ticketParam,
-                'autoResult' => $this->complaints->trackByTicket($ticketParam),
+                'autoResult' => $this->tracking->trackByTicket($ticketParam),
             ]);
         }
 
@@ -122,7 +129,7 @@ class ComplaintController extends Controller
 
         return back()->withInput()->with([
             'searched' => true,
-            'result' => $this->complaints->trackByTicket($data['tiket']),
+            'result' => $this->tracking->trackByTicket($data['tiket']),
         ]);
     }
 
@@ -137,7 +144,7 @@ class ComplaintController extends Controller
             'rating.between' => 'Penilaian harus antara 1 sampai 5.',
         ]);
 
-        $outcome = $this->complaints->evaluate($data['tiket'], (int) $data['rating'], $data['masukan'] ?? null);
+        $outcome = $this->evaluation->evaluate($data['tiket'], (int) $data['rating'], $data['masukan'] ?? null);
 
         $message = match ($outcome) {
             'ok' => 'Terima kasih, penilaian Anda sudah tersimpan.',
@@ -150,7 +157,7 @@ class ComplaintController extends Controller
             ->withInput(['tiket' => $data['tiket']])
             ->with([
                 'searched' => true,
-                'result' => $this->complaints->trackByTicket($data['tiket']),
+                'result' => $this->tracking->trackByTicket($data['tiket']),
                 'eval_message' => $message,
                 'eval_ok' => $outcome === 'ok',
             ]);
@@ -183,5 +190,20 @@ class ComplaintController extends Controller
         return redirect()
             ->route('complaint.track', ['tiket' => $tiket])
             ->with('completeness_submitted', 'Kelengkapan berkas berhasil dikirim. Laporan Anda kembali masuk tahap pemeriksaan verifikator.');
+    }
+
+    // Ambil UUID sesi konsultasi dari URL, kalau tidak ada pakai yang tersimpan di session.
+    private function resolveSessionUuid(Request $request): string
+    {
+        $fromQuery = $request->query('session') ?: $request->query('session_id');
+        if ($fromQuery) {
+            return (string) $fromQuery;
+        }
+
+        if (! $request->hasSession()) {
+            return '';
+        }
+
+        return (string) $request->session()->get('bhima_consultation_session_uuid', '');
     }
 }
