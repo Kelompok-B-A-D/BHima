@@ -45,6 +45,7 @@ class DashboardTest extends TestCase
         $this->get('/admin/dashboard')->assertForbidden();
         $this->get('/verifikator/akun')->assertForbidden();
         $this->postJson('/internal/data/contents', [])->assertForbidden();
+        $this->postJson('/internal/data/budgets', [])->assertForbidden();
         $this->deleteJson('/internal/data/documents/D1')->assertForbidden();
         $this->get('/internal/files/D1')->assertForbidden();
     }
@@ -90,7 +91,33 @@ class DashboardTest extends TestCase
     {
         $admin = $this->user();
         $this->actingAs($admin)->postJson('/internal/data/budgets', ['id' => 'B1', 'title' => 'Layanan', 'year' => 2026, 'allocation' => 10, 'realized' => 11])->assertUnprocessable();
+        $this->postJson('/internal/data/budgets', ['id' => 'B2', 'title' => 'Layanan', 'year' => 2026, 'allocation' => 10.5, 'realized' => 8])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('allocation');
+        $this->postJson('/internal/data/budgets', ['id' => 'B3', 'title' => 'Layanan', 'year' => 2026, 'allocation' => 10, 'realized' => 8.5])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('realized');
         $this->postJson('/internal/data/accounts', ['id' => (string) $admin->id, 'name' => $admin->name, 'email' => $admin->email, 'role' => 'verifikator', 'status' => 'Aktif'])->assertUnprocessable();
+    }
+
+    public function test_budget_crud_persists_and_audits_changes(): void
+    {
+        $this->actingAs($this->user());
+        $budget = ['id' => 'B1', 'title' => 'Infrastruktur Desa', 'year' => 2026, 'allocation' => 100, 'realized' => 50];
+
+        $this->postJson('/internal/data/budgets', $budget)->assertOk();
+        $this->getJson('/internal/data')
+            ->assertJsonPath('budgets.0.id', 'B1')
+            ->assertJsonPath('budgets.0.allocation', 100)
+            ->assertJsonPath('budgets.0.realized', 50);
+
+        $this->postJson('/internal/data/budgets', [...$budget, 'realized' => 75])->assertOk();
+        $this->assertDatabaseHas('dashboard_budgets', ['record_key' => 'B1', 'realized' => 75]);
+        $this->assertDatabaseCount('dashboard_activities', 2);
+
+        $this->deleteJson('/internal/data/budgets/B1')->assertOk();
+        $this->assertDatabaseCount('dashboard_budgets', 0);
+        $this->assertDatabaseCount('dashboard_activities', 3);
     }
 
     public function test_budget_activity_cannot_be_duplicated_in_the_same_year(): void
@@ -104,7 +131,7 @@ class DashboardTest extends TestCase
             ->assertJsonValidationErrors('title');
         $this->postJson('/internal/data/budgets', [...$budget, 'id' => 'B3', 'year' => 2027])->assertOk();
 
-        $this->assertDatabaseCount('dashboard_records', 2);
+        $this->assertDatabaseCount('dashboard_budgets', 2);
     }
 
     public function test_pdf_upload_is_private_and_capacity_is_enforced(): void
