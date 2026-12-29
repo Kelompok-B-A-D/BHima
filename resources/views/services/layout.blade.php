@@ -10,13 +10,22 @@
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&amp;display=swap" rel="stylesheet">
     <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
     @vite(['resources/css/app.css', 'resources/js/app.js', 'resources/js/services.js'])
+    @stack('styles')
 </head>
 @php
-    $internal = request()->routeIs('services.manage', 'services.create', 'services.edit', 'services.store', 'services.update');
+    $internal = request()->routeIs('services.manage', 'services.create', 'services.edit', 'services.store', 'services.update', 'admin.announcements.*');
+    $isAdmin = auth()->user()?->is_active && auth()->user()?->role === 'admin';
+    $isAnnouncements = request()->routeIs('admin.announcements.*');
+    $publicItems = ['konten' => 'Transparansi Layanan'];
+    if ($isAdmin) {
+        $publicItems['pengumuman'] = 'Pengumuman Resmi';
+    }
+    $publicItems['anggaran'] = 'Transparansi Anggaran';
     $navIcons = [
         'dashboard' => '▦',
         'pengaduan' => '▤',
         'konten' => '▧',
+        'pengumuman' => '◫',
         'anggaran' => '◈',
         'jdih' => '▥',
         'basis-ai' => '◎',
@@ -45,17 +54,21 @@
             <nav>
                 @foreach ([
                     'UTAMA' => ['dashboard' => 'Dashboard', 'pengaduan' => 'Pengaduan'],
-                    'LAYANAN PUBLIK' => ['konten' => 'Transparansi Layanan', 'anggaran' => 'Transparansi Anggaran'],
+                    'LAYANAN PUBLIK' => $publicItems,
                     'PUSAT HUKUM' => ['jdih' => 'Dokumen JDIH', 'basis-ai' => 'Basis Pengetahuan AI'],
                     'WAWASAN' => ['analitik' => 'Statistik Pengaduan', 'pencarian' => 'Tren Pencarian'],
                     'ADMINISTRASI' => ['akun' => 'Kelola Akun', 'peran' => 'Kelola Peran', 'aktivitas' => 'Log Aktivitas', 'pengaturan' => 'Pengaturan'],
                 ] as $group => $items)
                     <p class="nav-label">{{ $group }}</p>
                     @foreach ($items as $page => $title)
-                        <a href="/admin/{{ $page }}" @if ($page === 'konten') aria-current="page" @endif>
+                        @php
+                            $href = $page === 'pengumuman' ? route('admin.announcements.index') : '/admin/'.$page;
+                            $active = $page === 'pengumuman' ? $isAnnouncements : ($page === 'konten' && ! $isAnnouncements);
+                        @endphp
+                        <a href="{{ $href }}" @if ($active) aria-current="page" @endif>
                             <span class="nav-icon" aria-hidden="true">{{ $navIcons[$page] ?? '▤' }}</span>
                             <span>{{ $title }}</span>
-                            @if ($page === 'konten')
+                            @if ($active)
                                 <span class="nav-indicator" aria-hidden="true"></span>
                             @endif
                         </a>
@@ -71,9 +84,9 @@
         <div class="workspace-main">
             <header class="topbar">
                 <button type="button" class="icon-button mobile-toggle" data-menu-toggle aria-label="Buka navigasi" aria-expanded="false">☰</button>
-                <div class="breadcrumb">Portal Internal <span aria-hidden="true">/</span> <strong>SOP &amp; panduan</strong></div>
+                <div class="breadcrumb">Portal Internal <span aria-hidden="true">/</span> <strong>@yield('breadcrumb', 'SOP &amp; panduan')</strong></div>
                 <div class="topbar-right">
-                    <a class="button-link btn-glass" style="min-height:44px;padding:8px 16px;font-size:12px" href="{{ route('services.index') }}">Katalog publik</a>
+                    <a class="button-link btn-glass" style="min-height:44px;padding:8px 16px;font-size:12px" href="@yield('public_link', route('services.index'))">@yield('public_link_label', 'Katalog publik')</a>
                     <form method="post" action="{{ route('logout') }}">
                         @csrf
                         <button type="submit">Keluar</button>
@@ -83,7 +96,7 @@
 
             <main id="main-content">
                 @if (session('success'))
-                    <output class="block notice success">{{ session('success') }}</output>
+                    <output class="block notice success" role="status">{{ session('success') }}</output>
                 @endif
                 @if ($errors->any())
                     <div class="notice error" role="alert">
@@ -114,6 +127,7 @@
         icon="delete_forever"
         tone="danger"
     />
+    @stack('scripts')
 </body>
 @else
 <body class="stitch-liquid-body has-mobile-tabbar min-h-screen overflow-x-clip bg-[#E9EEF5] font-sans text-[#0B1020] antialiased selection:bg-[#E6F0FC] selection:text-[#0B1020]">
@@ -152,6 +166,7 @@
         @include('partials.liquid-footer')
         @include('partials.liquid-bottom-nav', ['activeNav' => 'layanan'])
     </div>
+    @stack('scripts')
 </body>
 @endif
 </html>

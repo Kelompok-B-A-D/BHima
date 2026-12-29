@@ -87,14 +87,14 @@ function renderTextarea(label, name, value = '', extra = 'required') {
     return `<label>${label}<textarea name="${name}" rows="4" ${extra}>${e(value)}</textarea></label>`;
 }
 
-function buildNavGroups(admin) {
+function buildNavGroups(admin, demo = false) {
     const baseGroups = [['UTAMA', [['dashboard', 'Dashboard'], ['pengaduan', 'Pengaduan']]]];
     if (!admin) {
         return [...baseGroups, ['OPERASIONAL', [['aktivitas', 'Riwayat Aktivitas']]]];
     }
     return [
         ...baseGroups,
-        ['LAYANAN PUBLIK', [['konten', 'Transparansi Layanan'], ['anggaran', 'Transparansi Anggaran']]],
+        ['LAYANAN PUBLIK', [['konten', 'Transparansi Layanan'], ...(!demo ? [['pengumuman', 'Pengumuman Resmi']] : []), ['anggaran', 'Transparansi Anggaran']]],
         ['PUSAT HUKUM', [['jdih', 'Dokumen JDIH'], ['basis-ai', 'Basis Pengetahuan AI']]],
         ['WAWASAN', [['analitik', 'Statistik Pengaduan'], ['pencarian', 'Tren Pencarian']]],
         [
@@ -122,7 +122,7 @@ function renderNavItem(base, current, key, title) {
     const currentAttr = current === key ? 'aria-current="page"' : '';
     const indicator = current === key ? '<span class="nav-indicator"></span>' : '';
     const subnav = key === 'pengaduan' && current === key ? renderQuickStatusSubnav() : '';
-    return `<a href="${base}/${key}" ${currentAttr}><span class="nav-icon" aria-hidden="true">${icons[key]}</span>${title}${indicator}</a>${subnav}`;
+    return `<a href="${base}/${key}" ${currentAttr}><span class="nav-icon" aria-hidden="true">${icons[key] || '◫'}</span>${title}${indicator}</a>${subnav}`;
 }
 
 function renderNavGroups(navGroups, base, current) {
@@ -158,7 +158,7 @@ function buildDescriptions(admin) {
 
 function renderShellMarkup({ base, current, admin, demo }) {
     const descriptions = buildDescriptions(admin);
-    const navHtml = renderNavGroups(buildNavGroups(admin), base, current);
+    const navHtml = renderNavGroups(buildNavGroups(admin, demo), base, current);
     const roleLabel = admin ? 'Administrator' : 'Verifikator';
     const avatarText = admin ? 'AD' : 'VR';
     const modeLabel = demo ? 'Mode demonstrasi' : 'Portal internal';
