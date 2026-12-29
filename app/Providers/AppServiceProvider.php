@@ -281,7 +281,8 @@ class AppServiceProvider extends ServiceProvider
         $hasTables = $schema->hasTable('sessions')
             && $schema->hasTable('dashboard_records')
             && $schema->hasTable('knowledge_chunks')
-            && $schema->hasTable('llm_daily_usages');
+            && $schema->hasTable('llm_daily_usage')
+            && $schema->hasTable('announcements');
 
         if ($hasTables) {
             return;

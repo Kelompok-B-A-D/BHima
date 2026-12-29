@@ -209,7 +209,7 @@
             </div>
         </div>
 
-        <p id="ann-status-note" class="ann-consequence" role="status"></p>
+        <output id="ann-status-note" class="ann-consequence" style="display:block"></output>
 
         <div class="form-grid">
             <label for="ann-published-at">Waktu publikasi <span id="ann-published-req">(opsional)</span>
@@ -247,13 +247,13 @@
                 accept=".pdf,application/pdf"
                 @error('attachment') aria-invalid="true" aria-describedby="err-attachment" @enderror
             >
-            <span class="ann-help" data-file-status role="status">
+            <output class="ann-help" data-file-status style="display:block">
                 Tidak memilih file baru.
                 @if($isEdit && $announcement->attachment_path)
                     Lampiran saat ini: <strong>{{ $announcement->attachment_name ?: 'lampiran.pdf' }}</strong>.
                     <a href="{{ route('announcements.download', $announcement->slug) }}">Unduh PDF saat ini</a>
                 @endif
-            </span>
+            </output>
             @error('attachment')<span id="err-attachment" class="ann-field-error">{{ $message }}</span>@enderror
         </label>
 
@@ -275,7 +275,7 @@
         <a href="{{ route('admin.announcements.index') }}">Batal</a>
         <button class="primary" type="submit">{{ $isEdit ? 'Simpan perubahan' : 'Simpan pengumuman' }}</button>
     </div>
-    <p data-submit-status role="status" class="ann-help"></p>
+    <output data-submit-status class="ann-help" style="display:block"></output>
 </form>
 @endsection
 

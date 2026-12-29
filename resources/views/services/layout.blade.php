@@ -96,7 +96,7 @@
 
             <main id="main-content">
                 @if (session('success'))
-                    <output class="block notice success" role="status">{{ session('success') }}</output>
+                    <output class="block notice success">{{ session('success') }}</output>
                 @endif
                 @if ($errors->any())
                     <div class="notice error" role="alert">
