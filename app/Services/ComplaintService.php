@@ -145,26 +145,34 @@ class ComplaintService
             ->all();
     }
 
-    private function buildAiSummary(?array $prefill): ?string
+        private function buildAiSummary(?array $prefill): ?string
     {
         $fallbackSummary = $prefill['answer'] ?? null;
-        $relevantArticles = $prefill['legal_analysis']['pasal_relevan'] ?? null;
+        $analysis = $prefill['legal_analysis'] ?? [];
+        $articles = $analysis['pasal_relevan'] ?? null;
 
-        if (empty($relevantArticles) || ! is_array($relevantArticles)) {
+        if (empty($articles) || ! is_array($articles)) {
             return $fallbackSummary;
         }
 
-        $lines = [];
-        foreach ($relevantArticles as $article) {
-            $lines[] = '- '.($article['pasal'] ?? '').' ('.($article['dokumen'] ?? '').'): '.($article['penjelasan_awam'] ?? '');
-        }
+        $lines = [
+            ...array_map(fn ($article) => $this->formatArticleLine($article), array_values($articles)),
+            ...array_map(fn ($sanction) => $this->formatSanctionLine($sanction), array_values($analysis['ancaman_sanksi'] ?? [])),
+        ];
 
-        foreach ($prefill['legal_analysis']['ancaman_sanksi'] ?? [] as $sanction) {
-            $type = strtoupper((string) ($sanction['jenis'] ?? 'lainnya'));
-            $lines[] = '- Estimasi Sanksi '.($sanction['pasal'] ?? '')." [{$type}]: ".($sanction['bunyi_sanksi_ringkas'] ?? '');
-        }
+        return implode("\n", $lines);
+    }
 
-        return empty($lines) ? $fallbackSummary : implode("\n", $lines);
+    private function formatArticleLine(mixed $article): string
+    {
+        return '- '.($article['pasal'] ?? '').' ('.($article['dokumen'] ?? '').'): '.($article['penjelasan_awam'] ?? '');
+    }
+
+    private function formatSanctionLine(mixed $sanction): string
+    {
+        $type = strtoupper((string) ($sanction['jenis'] ?? 'lainnya'));
+
+        return '- Estimasi Sanksi '.($sanction['pasal'] ?? '')." [{$type}]: ".($sanction['bunyi_sanksi_ringkas'] ?? '');
     }
 
     private function buildComplaintPayload(string $ticket, array $input, array $context): array
